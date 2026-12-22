@@ -40,6 +40,7 @@ class TrainConfig:
     min_steps: int = 300          # placeholder until the pilot (step 5)
     lr_encoder: float = 5e-5      # pretrained ModernBERT
     lr_heads: float = 5e-4        # pooler, neck, projector, predictor (SADL's lr)
+    guard_pool_slots: bool = False  # guard rows per time = B*K (slots as samples) instead of B
     weight_decay: float = 1e-3    # SADL
     warmup_frac: float = 0.05
     grad_clip: float = 1.0
@@ -115,8 +116,15 @@ def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[di
                     .square().mean()) for z in sources) / len(sources)
     # guard input: [B, T*K, d] with T = (obs, view, next obs)
     t = h_rows.size(0) // b
-    h_all = torch.cat([h_rows[i * b:(i + 1) * b] for i in range(t)], dim=1)
-    z_all = torch.cat([z_rows[i * b:(i + 1) * b] for i in range(t)], dim=1)
+    if cfg.guard_pool_slots:
+        # [B, T, K, d] -> [B*K, T, d]: each of the T texts gets B*K samples for SIGReg
+        def pooled(x):
+            x = torch.stack([x[i * b:(i + 1) * b] for i in range(t)], dim=1)
+            return x.permute(0, 2, 1, 3).reshape(b * x.size(2), t, x.size(-1))
+        h_all, z_all = pooled(h_rows), pooled(z_rows)
+    else:
+        h_all = torch.cat([h_rows[i * b:(i + 1) * b] for i in range(t)], dim=1)
+        z_all = torch.cat([z_rows[i * b:(i + 1) * b] for i in range(t)], dim=1)
     g = guard(h_all.float(), z_all.float(), step)
     loss = pred + g["loss"]
     metrics = {"pred_loss": pred.detach(), **g["metrics"]}

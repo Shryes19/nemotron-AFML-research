@@ -88,6 +88,11 @@ def main():
     p.add_argument("--pred-depth", type=int, default=4)
     p.add_argument("--batch-size", type=int, default=None, help="transitions per batch (default 32)")
     p.add_argument("--proj-norm", choices=["batch", "layer"], default="batch")
+    p.add_argument("--lr-encoder", type=float, default=5e-5)
+    p.add_argument("--lr-heads", type=float, default=5e-4)
+    p.add_argument("--guard-pool-slots", action="store_true",
+                   help="collapse guard sees the 8 slots as extra samples (B*8 rows per time) "
+                        "instead of extra time steps (B rows per time)")
     p.add_argument("--epochs", type=float, default=None)
     p.add_argument("--min-steps", type=int, default=None)
     p.add_argument("--dec-steps", type=int, default=None)
@@ -127,6 +132,8 @@ def main():
     mcfg = D2Config(pred_depth=args.pred_depth, proj_norm=args.proj_norm)
     tcfg = TrainConfig(seed=args.seed, use_sadl=not args.no_sadl, use_views=not args.no_views,
                        sigreg_weight=args.sigreg_weight, dec_noise=args.dec_noise,
+                       lr_encoder=args.lr_encoder, lr_heads=args.lr_heads,
+                       guard_pool_slots=args.guard_pool_slots,
                        joint_decoder_weight=args.joint_weight)
     if args.batch_size is not None:
         tcfg.batch_size = args.batch_size

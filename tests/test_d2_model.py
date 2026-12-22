@@ -247,3 +247,16 @@ def test_layernorm_projector_has_no_batch_coupling():
     together = model.projector(h)
     alone = model.projector(h[:1])
     torch.testing.assert_close(together[:1], alone)          # row 0 does not depend on rows 1-5
+
+
+def test_guard_pool_slots_runs_and_reshapes():
+    import random as _r
+    from dataclasses import replace
+    from jepa.d2.collapse_guard import CollapseGuard
+    from jepa.d2.train import TrainConfig, jepa_loss
+    items = d2data.load_buffer("data/buffers/bytesized32_games.jsonl")[:4]
+    model = D2Model(tiny_encoder(), replace(SMALL, proj_norm="layer"))
+    cfg = TrainConfig(max_obs_tokens=64, max_short_tokens=32, guard_pool_slots=True)
+    guard = CollapseGuard(use_sadl=True, num_proj=16)
+    loss, m = jepa_loss(model, guard, CharTokenizer(), items, 0, cfg, _r.Random(0), "cpu")
+    assert torch.isfinite(loss)
