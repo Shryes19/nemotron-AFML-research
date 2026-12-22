@@ -87,10 +87,10 @@ def main():
     p.add_argument("--sigreg-weight", type=float, default=0.03)
     p.add_argument("--pred-depth", type=int, default=4)
     p.add_argument("--batch-size", type=int, default=None, help="transitions per batch (default 32)")
-    p.add_argument("--proj-norm", choices=["batch", "layer"], default="batch")
-    p.add_argument("--lr-encoder", type=float, default=5e-5)
-    p.add_argument("--lr-heads", type=float, default=5e-4)
-    p.add_argument("--guard-pool-slots", action="store_true",
+    p.add_argument("--proj-norm", choices=["batch", "layer"], default="layer")
+    p.add_argument("--lr-encoder", type=float, default=2e-5)
+    p.add_argument("--lr-heads", type=float, default=2e-4)
+    p.add_argument("--guard-pool-slots", action=argparse.BooleanOptionalAction, default=True,
                    help="collapse guard sees the 8 slots as extra samples (B*8 rows per time) "
                         "instead of extra time steps (B rows per time)")
     p.add_argument("--epochs", type=float, default=None)

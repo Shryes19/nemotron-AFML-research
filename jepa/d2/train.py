@@ -38,9 +38,9 @@ class TrainConfig:
     batch_size: int = 32          # 64 overflowed the 12 GB card at n = 1024 (pilot, 22 Dec)
     epochs: float = 30.0          # placeholder until the pilot (step 5)
     min_steps: int = 300          # placeholder until the pilot (step 5)
-    lr_encoder: float = 5e-5      # pretrained ModernBERT
-    lr_heads: float = 5e-4        # pooler, neck, projector, predictor (SADL's lr)
-    guard_pool_slots: bool = False  # guard rows per time = B*K (slots as samples) instead of B
+    lr_encoder: float = 2e-5      # pretrained ModernBERT
+    lr_heads: float = 2e-4        # pooler, neck, projector, predictor (SADL's lr)
+    guard_pool_slots: bool = True  # guard rows per time = B*K (slots as samples) instead of B
     weight_decay: float = 1e-3    # SADL
     warmup_frac: float = 0.05
     grad_clip: float = 1.0

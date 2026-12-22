@@ -30,7 +30,7 @@ class D2Config:
     pred_heads: int = 8
     pred_dropout: float = 0.1
     pool_heads: int = 8
-    proj_norm: str = "batch"    # "batch" (SADL's projector) | "layer" (no cross-sample coupling)
+    proj_norm: str = "layer"    # "batch" (SADL's projector) | "layer" (no cross-sample coupling)
 
 
 class SlotPooler(nn.Module):
