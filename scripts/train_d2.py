@@ -87,6 +87,7 @@ def main():
     p.add_argument("--sigreg-weight", type=float, default=0.03)
     p.add_argument("--pred-depth", type=int, default=4)
     p.add_argument("--batch-size", type=int, default=None, help="transitions per batch (default 32)")
+    p.add_argument("--proj-norm", choices=["batch", "layer"], default="batch")
     p.add_argument("--epochs", type=float, default=None)
     p.add_argument("--min-steps", type=int, default=None)
     p.add_argument("--dec-steps", type=int, default=None)
@@ -123,7 +124,7 @@ def main():
     if not heldout or not tune:
         sys.exit("[Error] need held-out rows and tuning rows")
 
-    mcfg = D2Config(pred_depth=args.pred_depth)
+    mcfg = D2Config(pred_depth=args.pred_depth, proj_norm=args.proj_norm)
     tcfg = TrainConfig(seed=args.seed, use_sadl=not args.no_sadl, use_views=not args.no_views,
                        sigreg_weight=args.sigreg_weight, dec_noise=args.dec_noise,
                        joint_decoder_weight=args.joint_weight)
@@ -137,7 +138,7 @@ def main():
         tcfg.dec_steps = args.dec_steps
     if args.tiny:
         mcfg = D2Config(slots=4, dim=16, proj_hidden=64, pred_width=32, pred_depth=2,
-                        pred_heads=2, pool_heads=2)
+                        pred_heads=2, pool_heads=2, proj_norm=args.proj_norm)
         tcfg.batch_size, tcfg.max_obs_tokens, tcfg.max_short_tokens = 16, 256, 48
         tcfg.dec_batch_size, tcfg.dec_max_tokens = 8, 24
         heldout, tune = heldout[:16], tune[:16]
@@ -172,7 +173,14 @@ def main():
                 bank_z = encode_next(m, enc_tok, bank_texts, tcfg, args.device)
                 fid = fidelity(nearest_neighbour(zh, bank_z, bank_texts), gold_t)
                 from jepa.d2.collapse_guard import centered_energy_fraction
+                # same score on 200 TRAINING rows, in eval mode: a big gap to the tuning rows
+                # means overfitting or a train/eval mismatch (e.g. BatchNorm statistics)
+                tr = [view.get(r) for r in view.rows[:200]]
+                zh_tr = predict_next(m, enc_tok, [t["obs"] for t in tr], [t["action"] for t in tr],
+                                     tcfg, args.device)
+                zt_tr = encode_next(m, enc_tok, [t["obs_next"] for t in tr], tcfg, args.device)
                 return {"c_res": round(cosine_after_centering(zh, zt), 4),
+                        "c_res_train": round(cosine_after_centering(zh_tr, zt_tr), 4),
                         "nn_exact": fid["exact"], "nn_f1": fid["word_f1"],
                         "f_Z_tune": round(float(centered_energy_fraction(zt)), 4)}
         hist = train_jepa(model, enc_tok, view, tcfg, args.device,

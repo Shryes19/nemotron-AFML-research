@@ -238,3 +238,12 @@ def test_joint_ablation_trains_decoder_with_encoder():
                       log=lambda *_: None, decoder=dec, dec_tok=tok)
     assert "joint_decoder_loss" in hist[0]
     assert not torch.equal(before, dec.to_prefix[0].weight)
+
+
+def test_layernorm_projector_has_no_batch_coupling():
+    from dataclasses import replace
+    model = D2Model(tiny_encoder(), replace(SMALL, proj_norm="layer")).train()
+    h = torch.randn(6, 4, 16)
+    together = model.projector(h)
+    alone = model.projector(h[:1])
+    torch.testing.assert_close(together[:1], alone)          # row 0 does not depend on rows 1-5

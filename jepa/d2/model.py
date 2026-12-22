@@ -30,6 +30,7 @@ class D2Config:
     pred_heads: int = 8
     pred_dropout: float = 0.1
     pool_heads: int = 8
+    proj_norm: str = "batch"    # "batch" (SADL's projector) | "layer" (no cross-sample coupling)
 
 
 class SlotPooler(nn.Module):
@@ -48,12 +49,19 @@ class SlotPooler(nn.Module):
 
 
 class Projector(nn.Module):
-    """SADL's projector: Linear(d, 2048) -> BatchNorm1d -> GELU -> Linear(2048, d), per row."""
+    """SADL's projector: Linear(d, 2048) -> BatchNorm1d -> GELU -> Linear(2048, d), per row.
 
-    def __init__(self, dim: int, hidden: int):
+    norm="layer" swaps BatchNorm for LayerNorm: BatchNorm mixes statistics across the rows of
+    a batch (which hold the obs AND the next obs of the same transitions) and behaves
+    differently in eval mode (running statistics); LayerNorm does neither.
+    """
+
+    def __init__(self, dim: int, hidden: int, norm: str = "batch"):
         super().__init__()
-        self.net = nn.Sequential(nn.Linear(dim, hidden), nn.BatchNorm1d(hidden), nn.GELU(),
-                                 nn.Linear(hidden, dim))
+        if norm not in ("batch", "layer"):
+            raise ValueError(f"unknown projector norm {norm}")
+        layer = nn.BatchNorm1d(hidden) if norm == "batch" else nn.LayerNorm(hidden)
+        self.net = nn.Sequential(nn.Linear(dim, hidden), layer, nn.GELU(), nn.Linear(hidden, dim))
 
     def forward(self, h: torch.Tensor) -> torch.Tensor:
         shape = h.shape
@@ -100,7 +108,7 @@ class D2Model(nn.Module):
         hidden = encoder.config.hidden_size
         self.pooler = SlotPooler(hidden, self.cfg.slots, self.cfg.pool_heads)
         self.neck = nn.Linear(hidden, self.cfg.dim)
-        self.projector = Projector(self.cfg.dim, self.cfg.proj_hidden)
+        self.projector = Projector(self.cfg.dim, self.cfg.proj_hidden, self.cfg.proj_norm)
         self.predictor = Predictor(self.cfg, hidden)
 
     def tokens(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
