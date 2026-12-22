@@ -1,0 +1,58 @@
+[
+  {
+    "item_id": "cook_s1502",
+    "never_in_training": false
+  },
+  {
+    "item_id": "cookcut_s3509",
+    "never_in_training": false
+  },
+  {
+    "item_id": "cut_s2503",
+    "never_in_training": true
+  },
+  {
+    "item_id": "full_s6513",
+    "never_in_training": true
+  },
+  {
+    "item_id": "nav_s5508",
+    "never_in_training": true
+  },
+  {
+    "item_id": "nav_s5511",
+    "never_in_training": true
+  },
+  {
+    "item_id": "nav_s5513",
+    "never_in_training": true
+  },
+  {
+    "item_id": "open_s4501",
+    "never_in_training": false
+  },
+  {
+    "item_id": "open_s4502",
+    "never_in_training": false
+  },
+  {
+    "item_id": "open_s4503",
+    "never_in_training": true
+  },
+  {
+    "item_id": "open_s4504",
+    "never_in_training": false
+  },
+  {
+    "item_id": "open_s4506",
+    "never_in_training": true
+  },
+  {
+    "item_id": "open_s4511",
+    "never_in_training": true
+  },
+  {
+    "item_id": "open_s4512",
+    "never_in_training": false
+  }
+]
