@@ -56,7 +56,7 @@ class TrainConfig:
     dec_lr_prefix: float = 1e-3
     dec_batch_size: int = 32
     dec_max_tokens: int = 128
-    dec_noise: str = "matched"    # "matched" | "none"
+    dec_noise: str = "none"       # "matched" | "none"; overnight 22 Dec: matched did not help
     seed: int = 0
 
     def to_dict(self) -> dict:

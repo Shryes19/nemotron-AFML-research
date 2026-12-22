@@ -198,6 +198,7 @@ def test_decoder_stage_and_generation():
     items = fake_items(40)
     view = d2data.BudgetView(items, list(range(16)), 16)
     cfg = quick_cfg()
+    cfg.dec_noise = "matched"  # this test checks the matched-noise path
     train_jepa(model, tok, view, cfg, "cpu", log=lambda *_: None)
     c = measure_c_res(model, tok, items[30:36], cfg, "cpu")
     assert -1.0 <= c <= 1.0

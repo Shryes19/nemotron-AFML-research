@@ -96,7 +96,7 @@ def main():
     p.add_argument("--epochs", type=float, default=None)
     p.add_argument("--min-steps", type=int, default=None)
     p.add_argument("--dec-steps", type=int, default=None)
-    p.add_argument("--dec-noise", choices=["matched", "none"], default="matched")
+    p.add_argument("--dec-noise", choices=["matched", "none"], default="none")
     p.add_argument("--joint-weight", type=float, default=0.0, help="> 0: joint-decoder ablation")
     p.add_argument("--max-heldout", type=int, default=None)
     p.add_argument("--no-checkpoint", action="store_true", help="skip saving checkpoint.pt (~0.6 GB each)")
