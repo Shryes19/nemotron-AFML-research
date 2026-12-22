@@ -36,8 +36,8 @@ from .views import reshuffled_view
 @dataclass
 class TrainConfig:
     batch_size: int = 32          # 64 overflowed the 12 GB card at n = 1024 (pilot, 22 Dec)
-    epochs: float = 30.0          # placeholder until the pilot (step 5)
-    min_steps: int = 300          # placeholder until the pilot (step 5)
+    epochs: float = 16.0          # pilot 22 Dec: n=1024 plateaus ~500 steps; gives 300 steps up to n=512, 512 at n=1024
+    min_steps: int = 300          # pilot 22 Dec: n=32 plateaus by ~200-300 steps
     lr_encoder: float = 2e-5      # pretrained ModernBERT
     lr_heads: float = 2e-4        # pooler, neck, projector, predictor (SADL's lr)
     guard_pool_slots: bool = True  # guard rows per time = B*K (slots as samples) instead of B
