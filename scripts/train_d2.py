@@ -99,6 +99,7 @@ def main():
     p.add_argument("--dec-noise", choices=["matched", "none"], default="matched")
     p.add_argument("--joint-weight", type=float, default=0.0, help="> 0: joint-decoder ablation")
     p.add_argument("--max-heldout", type=int, default=None)
+    p.add_argument("--no-checkpoint", action="store_true", help="skip saving checkpoint.pt (~0.6 GB each)")
     p.add_argument("--encoder", default=ENCODER)
     p.add_argument("--decoder", default=DECODER)
     p.add_argument("--grad-checkpointing", action="store_true")
@@ -238,7 +239,7 @@ def main():
             for t, pd, pn, pc in zip(heldout, preds_dec, preds_nn, preds_ceiling):
                 f.write(json.dumps({"obs_next": t["obs_next"], "decoder": pd, "nearest": pn,
                                     "true_vector_decoder": pc}) + "\n")
-        if not args.tiny:
+        if not args.tiny and not args.no_checkpoint:
             torch.save({"model": model.state_dict(), "decoder": decoder.state_dict(),
                         "train_rows": view.rows, "budget": b, "config": results["model"],
                         "train": results["train"]}, bdir / "checkpoint.pt")
