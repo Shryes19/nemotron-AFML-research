@@ -35,7 +35,7 @@ from .views import reshuffled_view
 
 @dataclass
 class TrainConfig:
-    batch_size: int = 64
+    batch_size: int = 32          # 64 overflowed the 12 GB card at n = 1024 (pilot, 22 Dec)
     epochs: float = 30.0          # placeholder until the pilot (step 5)
     min_steps: int = 300          # placeholder until the pilot (step 5)
     lr_encoder: float = 5e-5      # pretrained ModernBERT

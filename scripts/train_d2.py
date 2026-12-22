@@ -86,6 +86,7 @@ def main():
     p.add_argument("--no-views", action="store_true")
     p.add_argument("--sigreg-weight", type=float, default=0.03)
     p.add_argument("--pred-depth", type=int, default=4)
+    p.add_argument("--batch-size", type=int, default=None, help="transitions per batch (default 32)")
     p.add_argument("--epochs", type=float, default=None)
     p.add_argument("--min-steps", type=int, default=None)
     p.add_argument("--dec-steps", type=int, default=None)
@@ -126,6 +127,8 @@ def main():
     tcfg = TrainConfig(seed=args.seed, use_sadl=not args.no_sadl, use_views=not args.no_views,
                        sigreg_weight=args.sigreg_weight, dec_noise=args.dec_noise,
                        joint_decoder_weight=args.joint_weight)
+    if args.batch_size is not None:
+        tcfg.batch_size = args.batch_size
     if args.epochs is not None:
         tcfg.epochs = args.epochs
     if args.min_steps is not None:
