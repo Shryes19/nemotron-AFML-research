@@ -1,0 +1,201 @@
+"""
+scripts/train_d2.py
+───────────────────
+Train D2 (trainable-encoder JEPA + lightweight decoder) at one or more budgets, then
+measure fidelity on held-out transitions.
+
+Per budget:
+  1. JEPA stage: ModernBERT encoder + slot pooler + projector + predictor, collapse guard
+     (SIGReg, plus SADL unless --no-sadl), grad clip 1.0.
+  2. c_res on tuning rows (spare training-pool rows no budget uses) -> matched noise sigma.
+  3. Decoder stage: SmolLM2-135M reads only the predicted slots.
+  4. Held-out fidelity: exact match + word F1 for the decoder, nearest-neighbour lookup
+     (old D's decoder) and the "true vector -> decoder" ceiling.
+
+Runs inside the SFT venv (transformers >= 4.51; the JEPA venv's 4.42 has no ModernBERT).
+
+    # on the GPU box
+    PYTHONUNBUFFERED=1 python scripts/train_d2.py --env bytesized32 \
+        --buffer data/buffers/bytesized32_games.jsonl --rows sft/rows/bytesized32.json \
+        --budgets 256 --seed 0 --out outputs/d2/bytesized32_smoke
+
+    # on a laptop, no downloads (tiny random models, a few steps): checks the plumbing only
+    python scripts/train_d2.py --tiny --env bytesized32 --buffer data/buffers/bytesized32_games.jsonl \
+        --budgets 32 --out /tmp/d2_tiny
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import sys
+import time
+from pathlib import Path
+
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from jepa.d2 import data as d2data  # noqa: E402
+from jepa.d2.decoder import SlotDecoder, matched_sigma  # noqa: E402
+from jepa.d2.model import D2Config, D2Model  # noqa: E402
+from jepa.d2.train import (TrainConfig, decode, encode_next, measure_c_res,  # noqa: E402
+                           nearest_neighbour, predict_next, train_decoder, train_jepa)
+from wm.utility.score import normalize, word_f1  # noqa: E402
+
+ENCODER = "answerdotai/ModernBERT-base"
+DECODER = "HuggingFaceTB/SmolLM2-135M"
+
+
+def load_models(args, cfg: D2Config, device: str):
+    from transformers import AutoModel, AutoModelForCausalLM, AutoTokenizer
+    if args.tiny:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+        from test_d2_model import CharTokenizer, tiny_encoder, tiny_lm
+        tok = CharTokenizer()
+        return tiny_encoder(), tok, tiny_lm(), tok
+    enc_tok = AutoTokenizer.from_pretrained(args.encoder)
+    encoder = AutoModel.from_pretrained(args.encoder)
+    dec_tok = AutoTokenizer.from_pretrained(args.decoder)
+    if dec_tok.pad_token is None:
+        dec_tok.pad_token = dec_tok.eos_token
+    dec_tok.padding_side = "right"
+    lm = AutoModelForCausalLM.from_pretrained(args.decoder)
+    if args.grad_checkpointing:
+        encoder.gradient_checkpointing_enable()
+    return encoder, enc_tok, lm, dec_tok
+
+
+def fidelity(preds: list[str], gold: list[str]) -> dict:
+    em = sum(normalize(p) == normalize(g) for p, g in zip(preds, gold)) / max(1, len(gold))
+    f1 = sum(word_f1(p, g) for p, g in zip(preds, gold)) / max(1, len(gold))
+    return {"exact": round(em, 4), "word_f1": round(f1, 4), "n": len(gold)}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--env", required=True)
+    p.add_argument("--buffer", required=True)
+    p.add_argument("--rows", default=None, help="sft/rows/<env>.json (old D's train_rows)")
+    p.add_argument("--heldout", default=None, help="held-out buffer; default: rows file's val_rows")
+    p.add_argument("--budgets", type=int, nargs="+", required=True)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out", required=True)
+    p.add_argument("--no-sadl", action="store_true", help="SIGReg only")
+    p.add_argument("--no-views", action="store_true")
+    p.add_argument("--sigreg-weight", type=float, default=0.03)
+    p.add_argument("--pred-depth", type=int, default=4)
+    p.add_argument("--epochs", type=float, default=None)
+    p.add_argument("--min-steps", type=int, default=None)
+    p.add_argument("--dec-steps", type=int, default=None)
+    p.add_argument("--dec-noise", choices=["matched", "none"], default="matched")
+    p.add_argument("--joint-weight", type=float, default=0.0, help="> 0: joint-decoder ablation")
+    p.add_argument("--max-heldout", type=int, default=None)
+    p.add_argument("--encoder", default=ENCODER)
+    p.add_argument("--decoder", default=DECODER)
+    p.add_argument("--grad-checkpointing", action="store_true")
+    p.add_argument("--tiny", action="store_true", help="tiny random models, CPU plumbing check")
+    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    args = p.parse_args()
+
+    items = d2data.load_buffer(args.buffer)
+    if args.rows:
+        rows_info = d2data.load_rows(args.rows, len(items))
+    elif args.tiny:   # plumbing check only: a made-up nested split
+        order = list(range(len(items)))
+        random.Random(42).shuffle(order)
+        n_val = len(items) // 10
+        rows_info = {"budgets": {b: order[n_val:n_val + b] for b in (32, 64, 128, 256, 512, 1024)},
+                     "val_rows": order[:n_val]}
+    else:
+        p.error("--rows is required (except with --tiny)")
+    heldout = (d2data.load_buffer(args.heldout) if args.heldout
+               else [items[i] for i in rows_info["val_rows"]])
+    if args.max_heldout:
+        heldout = heldout[:args.max_heldout]
+    tune = [items[i] for i in d2data.tuning_rows(rows_info, len(items), limit=200)]
+    if not heldout or not tune:
+        sys.exit("[Error] need held-out rows and tuning rows")
+
+    mcfg = D2Config(pred_depth=args.pred_depth)
+    tcfg = TrainConfig(seed=args.seed, use_sadl=not args.no_sadl, use_views=not args.no_views,
+                       sigreg_weight=args.sigreg_weight, dec_noise=args.dec_noise,
+                       joint_decoder_weight=args.joint_weight)
+    if args.epochs is not None:
+        tcfg.epochs = args.epochs
+    if args.min_steps is not None:
+        tcfg.min_steps = args.min_steps
+    if args.dec_steps is not None:
+        tcfg.dec_steps = args.dec_steps
+    if args.tiny:
+        mcfg = D2Config(slots=4, dim=16, proj_hidden=64, pred_width=32, pred_depth=2,
+                        pred_heads=2, pool_heads=2)
+        tcfg.batch_size, tcfg.max_obs_tokens, tcfg.max_short_tokens = 16, 256, 48
+        tcfg.dec_batch_size, tcfg.dec_max_tokens = 8, 24
+        heldout, tune = heldout[:16], tune[:16]
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    results = {"env": args.env, "buffer": args.buffer, "rows": args.rows, "seed": args.seed,
+               "model": vars(mcfg), "train": tcfg.to_dict(), "encoder": args.encoder,
+               "decoder": args.decoder, "n_heldout": len(heldout), "n_tune": len(tune),
+               "budgets": {}}
+    for b in args.budgets:
+        if b not in rows_info["budgets"]:
+            print(f"[skip] budget {b} not in rows file")
+            continue
+        torch.manual_seed(args.seed)
+        t0 = time.time()
+        encoder, enc_tok, lm, dec_tok = load_models(args, mcfg, args.device)
+        model = D2Model(encoder, mcfg).to(args.device)
+        decoder = SlotDecoder(lm, cond_dim=mcfg.slots * mcfg.dim).to(args.device)
+        view = d2data.BudgetView(items, rows_info["budgets"][b], b)
+        print(f"\n[Budget n={b}] seed {args.seed}, SADL {tcfg.use_sadl}, views {tcfg.use_views}")
+        hist = train_jepa(model, enc_tok, view, tcfg, args.device,
+                          decoder=decoder if tcfg.joint_decoder_weight > 0 else None,
+                          dec_tok=dec_tok)
+        c_res = measure_c_res(model, enc_tok, tune, tcfg, args.device)
+        sigma = matched_sigma(c_res)
+        print(f"c_res {c_res:.3f} -> sigma {sigma:.3f}")
+        dec_hist = train_decoder(decoder, model, enc_tok, dec_tok, view, tcfg, args.device, sigma)
+
+        gold = [t["obs_next"] for t in heldout]
+        z_hat = predict_next(model, enc_tok, [t["obs"] for t in heldout],
+                             [t["action"] for t in heldout], tcfg, args.device)
+        z_true = encode_next(model, enc_tok, gold, tcfg, args.device)
+        bank_texts = [view.get(r)["obs_next"] for r in view.rows]
+        bank = encode_next(model, enc_tok, bank_texts, tcfg, args.device)
+        preds_dec = decode(decoder, dec_tok, z_hat, tcfg)
+        preds_nn = nearest_neighbour(z_hat, bank, bank_texts)
+        preds_ceiling = decode(decoder, dec_tok, z_true, tcfg)
+        reach = sum(normalize(g) in {normalize(x) for x in bank_texts} for g in gold) / len(gold)
+        final = {k: v for k, v in hist[-1].items() if k != "step"}
+        res = {"steps": len(hist), "final": final, "c_res": round(c_res, 4), "sigma": round(sigma, 4),
+               "decoder_final_loss": dec_hist[-1]["loss"],
+               "fidelity": {"decoder": fidelity(preds_dec, gold), "nearest": fidelity(preds_nn, gold),
+                            "true_vector_decoder": fidelity(preds_ceiling, gold),
+                            "reach": round(reach, 4)},
+               "seconds": round(time.time() - t0, 1)}
+        results["budgets"][b] = res
+        print(json.dumps(res["fidelity"]))
+        bdir = out / f"budget_{b}"
+        bdir.mkdir(exist_ok=True)
+        (bdir / "history.json").write_text(json.dumps({"jepa": hist, "decoder": dec_hist}))
+        with open(bdir / "heldout_predictions.jsonl", "w", encoding="utf-8") as f:
+            for t, pd, pn, pc in zip(heldout, preds_dec, preds_nn, preds_ceiling):
+                f.write(json.dumps({"obs_next": t["obs_next"], "decoder": pd, "nearest": pn,
+                                    "true_vector_decoder": pc}) + "\n")
+        if not args.tiny:
+            torch.save({"model": model.state_dict(), "decoder": decoder.state_dict(),
+                        "train_rows": view.rows, "budget": b, "config": results["model"],
+                        "train": results["train"]}, bdir / "checkpoint.pt")
+        (out / "results.json").write_text(json.dumps(results, indent=2))
+        del model, decoder, encoder, lm
+        if args.device.startswith("cuda"):
+            torch.cuda.empty_cache()
+    print(f"\nSaved {out / 'results.json'}")
+
+
+if __name__ == "__main__":
+    main()

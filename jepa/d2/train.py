@@ -1,0 +1,264 @@
+"""D2 training: stage 1 = JEPA (encoder + predictor + collapse guard), stage 2 = decoder.
+
+Stage 1, one step on a batch of B transitions (obs, action, next obs):
+    texts      obs (B) + reshuffled view of obs (B)      -> one encoder pass (long texts)
+               next obs (B) + action (B)                 -> one encoder pass (short texts)
+    H, Z       slots for obs, view and next obs          [B, K, d] each
+    Z_hat      predictor(Z_obs, action) and predictor(Z_view, action)
+    loss       MSE(Z_hat, Z_next) averaged over both, with the LIVE target (no stop-grad)
+               + guard(h = [H_obs | H_view | H_next], z = [Z_obs | Z_view | Z_next])
+               (+ joint ablation only: w * decoder loss on the live Z_next)
+    clip grad norm at 1.0 every step (never skipped: SIGReg alone is fragile on text)
+
+Stage 2 (main D2): freeze the JEPA, measure c_res on tuning rows, set the matched noise,
+train the decoder on detached TRUE next-state slots of the budget rows only.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+import random
+from dataclasses import asdict, dataclass
+
+import torch
+
+from jepa.training.features import action_features
+
+from .collapse_guard import CollapseGuard
+from .data import BudgetView, batches, steps_for
+from .decoder import SlotDecoder, cosine_after_centering, matched_sigma
+from .model import D2Model, flag_ids
+from .views import reshuffled_view
+
+
+@dataclass
+class TrainConfig:
+    batch_size: int = 64
+    epochs: float = 30.0          # placeholder until the pilot (step 5)
+    min_steps: int = 300          # placeholder until the pilot (step 5)
+    lr_encoder: float = 5e-5      # pretrained ModernBERT
+    lr_heads: float = 5e-4        # pooler, neck, projector, predictor (SADL's lr)
+    weight_decay: float = 1e-3    # SADL
+    warmup_frac: float = 0.05
+    grad_clip: float = 1.0
+    max_obs_tokens: int = 1024
+    max_short_tokens: int = 160
+    use_sadl: bool = True
+    sigreg_weight: float = 0.03   # sweep {0.015, 0.03, 0.06}
+    use_views: bool = True
+    joint_decoder_weight: float = 0.0   # > 0 only for the joint ablation
+    # decoder stage
+    dec_steps: int = 300
+    dec_lr: float = 3e-5          # PRH LLM decoder
+    dec_lr_prefix: float = 1e-3
+    dec_batch_size: int = 32
+    dec_max_tokens: int = 128
+    dec_noise: str = "matched"    # "matched" | "none"
+    seed: int = 0
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def autocast(device: str):
+    if device.startswith("cuda"):
+        return torch.autocast("cuda", dtype=torch.bfloat16)
+    return contextlib.nullcontext()
+
+
+def tokenize(tok, texts: list[str], max_len: int, device: str):
+    enc = tok(texts, padding=True, truncation=True, max_length=max_len, return_tensors="pt")
+    return enc["input_ids"].to(device), enc["attention_mask"].to(device)
+
+
+def cosine_schedule(step: int, total: int, warmup_frac: float) -> float:
+    warm = max(1, int(total * warmup_frac))
+    if step < warm:
+        return (step + 1) / warm
+    progress = (step - warm) / max(1, total - warm)
+    return 0.5 * (1 + math.cos(math.pi * min(progress, 1.0)))
+
+
+def make_optimizer(model: D2Model, cfg: TrainConfig) -> torch.optim.Optimizer:
+    enc = list(model.encoder.parameters())
+    enc_ids = {id(p) for p in enc}
+    heads = [p for p in model.parameters() if id(p) not in enc_ids]
+    return torch.optim.AdamW([{"params": enc, "lr": cfg.lr_encoder},
+                              {"params": heads, "lr": cfg.lr_heads}],
+                             weight_decay=cfg.weight_decay)
+
+
+def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[dict], step: int,
+              cfg: TrainConfig, rng: random.Random, device: str,
+              decoder: SlotDecoder | None = None, dec_tok=None) -> tuple[torch.Tensor, dict]:
+    obs = [t["obs"] for t in rows_items]
+    acts = [t["action"] for t in rows_items]
+    nxt = [t["obs_next"] for t in rows_items]
+    b = len(obs)
+    long_texts = obs + ([reshuffled_view(o, rng) for o in obs] if cfg.use_views else [])
+    flags = flag_ids([action_features(o, a) for o, a in zip(obs, acts)]).to(device)
+    with autocast(device):
+        ids, mask = tokenize(enc_tok, long_texts, cfg.max_obs_tokens, device)
+        h_long = model.neck(model.pooler(model.tokens(ids, mask), mask))
+        sids, smask = tokenize(enc_tok, nxt + acts, cfg.max_short_tokens, device)
+        tok_short = model.tokens(sids, smask)
+        h_next = model.neck(model.pooler(tok_short[:b], smask[:b]))
+        act_tok, act_mask = tok_short[b:], smask[b:]
+        # one projector call over obs, view and next obs, so BatchNorm sees all rows (as SADL)
+        h_rows = torch.cat([h_long, h_next], dim=0).float()
+        z_rows = model.projector(h_rows)
+        z_next = z_rows[-b:]
+        sources = [z_rows[i * b:(i + 1) * b] for i in range(len(long_texts) // b)]
+        pred = sum(((model.predictor(z, act_tok, act_mask, flags).float() - z_next.float())
+                    .square().mean()) for z in sources) / len(sources)
+    # guard input: [B, T*K, d] with T = (obs, view, next obs)
+    t = h_rows.size(0) // b
+    h_all = torch.cat([h_rows[i * b:(i + 1) * b] for i in range(t)], dim=1)
+    z_all = torch.cat([z_rows[i * b:(i + 1) * b] for i in range(t)], dim=1)
+    g = guard(h_all.float(), z_all.float(), step)
+    loss = pred + g["loss"]
+    metrics = {"pred_loss": pred.detach(), **g["metrics"]}
+    if decoder is not None and cfg.joint_decoder_weight > 0:
+        tids, tmask = tokenize(dec_tok, [t + (dec_tok.eos_token or "") for t in nxt],
+                               cfg.dec_max_tokens, device)
+        with autocast(device):
+            dec = decoder(z_next, tids, tmask)
+        loss = loss + cfg.joint_decoder_weight * dec
+        metrics["joint_decoder_loss"] = dec.detach()
+    return loss, metrics
+
+
+def train_jepa(model: D2Model, enc_tok, view: BudgetView, cfg: TrainConfig, device: str,
+               log=print, decoder: SlotDecoder | None = None, dec_tok=None) -> list[dict]:
+    torch.manual_seed(cfg.seed)
+    rng = random.Random(cfg.seed)
+    guard = CollapseGuard(use_sadl=cfg.use_sadl, sigreg_weight=cfg.sigreg_weight,
+                          seed=cfg.seed).to(device)
+    params = list(model.parameters()) + (list(decoder.parameters()) if decoder is not None
+                                         and cfg.joint_decoder_weight > 0 else [])
+    opt = make_optimizer(model, cfg)
+    if decoder is not None and cfg.joint_decoder_weight > 0:
+        opt.add_param_group({"params": list(decoder.parameters()), "lr": cfg.dec_lr})
+    base = [g["lr"] for g in opt.param_groups]
+    total = steps_for(len(view), cfg.batch_size, cfg.epochs, cfg.min_steps)
+    stream = batches(view, cfg.batch_size, cfg.seed)
+    history = []
+    model.train()
+    for step in range(total):
+        scale = cosine_schedule(step, total, cfg.warmup_frac)
+        for g, lr in zip(opt.param_groups, base):
+            g["lr"] = lr * scale
+        items = [view.get(r) for r in next(stream)]
+        loss, metrics = jepa_loss(model, guard, enc_tok, items, step, cfg, rng, device,
+                                  decoder, dec_tok)
+        if not torch.isfinite(loss):
+            raise FloatingPointError(f"non-finite loss at step {step}")
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        gnorm = torch.nn.utils.clip_grad_norm_(params, cfg.grad_clip)
+        opt.step()
+        row = {"step": step, "loss": float(loss.detach()), "grad_norm": float(gnorm),
+               **{k: float(v) for k, v in metrics.items()}}
+        history.append(row)
+        if step % max(1, total // 20) == 0 or step == total - 1:
+            log(f"step {step}/{total} loss {row['loss']:.4f} pred {row['pred_loss']:.4f} "
+                f"f_H {row['input_centered_energy_fraction']:.3f} "
+                f"f_Z {row['output_centered_energy_fraction']:.3f}")
+    return history
+
+
+@torch.no_grad()
+def encode_next(model: D2Model, enc_tok, texts: list[str], cfg: TrainConfig, device: str,
+                chunk: int = 64) -> torch.Tensor:
+    model.eval()
+    out = []
+    for i in range(0, len(texts), chunk):
+        with autocast(device):
+            ids, mask = tokenize(enc_tok, texts[i:i + chunk], cfg.max_short_tokens, device)
+            out.append(model.states(ids, mask)[1].float())
+    return torch.cat(out)
+
+
+@torch.no_grad()
+def predict_next(model: D2Model, enc_tok, obs: list[str], actions: list[str], cfg: TrainConfig,
+                 device: str, chunk: int = 32) -> torch.Tensor:
+    model.eval()
+    out = []
+    for i in range(0, len(obs), chunk):
+        o, a = obs[i:i + chunk], actions[i:i + chunk]
+        flags = flag_ids([action_features(x, y) for x, y in zip(o, a)]).to(device)
+        with autocast(device):
+            ids, mask = tokenize(enc_tok, o, cfg.max_obs_tokens, device)
+            z = model.states(ids, mask)[1]
+            aids, amask = tokenize(enc_tok, a, cfg.max_short_tokens, device)
+            out.append(model.predict(z, aids, amask, flags).float())
+    return torch.cat(out)
+
+
+def measure_c_res(model: D2Model, enc_tok, tune_items: list[dict], cfg: TrainConfig,
+                  device: str) -> float:
+    """Validation cosine between predicted and true next-state vectors (tuning rows only)."""
+    z_hat = predict_next(model, enc_tok, [t["obs"] for t in tune_items],
+                         [t["action"] for t in tune_items], cfg, device)
+    z_true = encode_next(model, enc_tok, [t["obs_next"] for t in tune_items], cfg, device)
+    return cosine_after_centering(z_hat, z_true)
+
+
+def train_decoder(decoder: SlotDecoder, model: D2Model, enc_tok, dec_tok, view: BudgetView,
+                  cfg: TrainConfig, device: str, sigma: float, log=print) -> list[dict]:
+    """Stage 2: decoder learns text from the TRUE (detached) next-state slots + noise."""
+    torch.manual_seed(cfg.seed)
+    decoder.sigma = sigma if cfg.dec_noise == "matched" else 0.0
+    rows = view.rows
+    texts = [view.get(r)["obs_next"] for r in rows]
+    z_all = encode_next(model, enc_tok, texts, cfg, device)          # frozen JEPA
+    opt = torch.optim.AdamW([{"params": decoder.lm.parameters(), "lr": cfg.dec_lr},
+                             {"params": decoder.to_prefix.parameters(), "lr": cfg.dec_lr_prefix}],
+                            weight_decay=0.0)
+    base = [g["lr"] for g in opt.param_groups]
+    stream = batches(view, cfg.dec_batch_size, cfg.seed + 1)
+    index = {r: i for i, r in enumerate(rows)}
+    eos = dec_tok.eos_token or ""
+    history = []
+    decoder.train()
+    for step in range(cfg.dec_steps):
+        scale = cosine_schedule(step, cfg.dec_steps, cfg.warmup_frac)
+        for g, lr in zip(opt.param_groups, base):
+            g["lr"] = lr * scale
+        batch = next(stream)
+        z = z_all[[index[r] for r in batch]]
+        tids, tmask = tokenize(dec_tok, [texts[index[r]] + eos for r in batch],
+                               cfg.dec_max_tokens, device)
+        with autocast(device):
+            loss = decoder(z, tids, tmask)
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(decoder.parameters(), cfg.grad_clip)
+        opt.step()
+        history.append({"step": step, "loss": float(loss.detach())})
+        if step % max(1, cfg.dec_steps // 10) == 0 or step == cfg.dec_steps - 1:
+            log(f"decoder step {step}/{cfg.dec_steps} loss {float(loss.detach()):.4f} sigma {decoder.sigma:.3f}")
+    return history
+
+
+@torch.no_grad()
+def decode(decoder: SlotDecoder, dec_tok, z: torch.Tensor, cfg: TrainConfig,
+           chunk: int = 32) -> list[str]:
+    decoder.eval()
+    texts = []
+    for i in range(0, z.size(0), chunk):
+        for ids in decoder.generate(z[i:i + chunk], dec_tok.eos_token_id, cfg.dec_max_tokens):
+            texts.append(dec_tok.decode(ids, skip_special_tokens=True).strip())
+    return texts
+
+
+def nearest_neighbour(z_hat: torch.Tensor, z_bank: torch.Tensor, bank_texts: list[str]) -> list[str]:
+    """Zero-parameter decoder (old D's): closest budget next-state by cosine over flat slots."""
+    a = torch.nn.functional.normalize(z_hat.reshape(z_hat.size(0), -1).float(), dim=-1)
+    b = torch.nn.functional.normalize(z_bank.reshape(z_bank.size(0), -1).float(), dim=-1)
+    return [bank_texts[int(i)] for i in (a @ b.T).argmax(-1)]
+
+
+__all__ = ["TrainConfig", "train_jepa", "train_decoder", "measure_c_res", "matched_sigma",
+           "predict_next", "encode_next", "decode", "nearest_neighbour"]
