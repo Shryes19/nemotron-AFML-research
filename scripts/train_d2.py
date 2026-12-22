@@ -175,7 +175,8 @@ def main():
                 from jepa.d2.collapse_guard import centered_energy_fraction
                 # same score on 200 TRAINING rows, in eval mode: a big gap to the tuning rows
                 # means overfitting or a train/eval mismatch (e.g. BatchNorm statistics)
-                tr = [view.get(r) for r in view.rows[:200]]
+                # a fixed random sample: the first rows of the order can come from very few games
+                tr = [view.get(r) for r in random.Random(0).sample(list(view.rows), min(200, len(view.rows)))]
                 zh_tr = predict_next(m, enc_tok, [t["obs"] for t in tr], [t["action"] for t in tr],
                                      tcfg, args.device)
                 zt_tr = encode_next(m, enc_tok, [t["obs_next"] for t in tr], tcfg, args.device)
