@@ -4,6 +4,7 @@
 #
 #   PRED_ROOT=~/nemotron-AFML-research/outputs bash scripts/run_utility.sh            # full run (needs vLLM)
 #   PRED_ROOT=... DRY=1 bash scripts/run_utility.sh                                     # CPU only, overlap judge
+#   PRED_ROOT=... OUT=results/utility_llama BUDGET=256 bash scripts/run_utility.sh     # second judge (docs/SECOND_JUDGE.md)
 #
 # Prediction files: $PRED_ROOT/jepa_candidates/<set>_b<n>.jsonl (arm D, 3 modes),
 # $PRED_ROOT/sft_candidates/<set>_b<n>.jsonl (arm F) and, once they exist,
@@ -39,7 +40,8 @@ score() {   # set arm format mode pred_file
 }
 
 preds() {   # dir set -> prediction files for that set: n=256 first (labels need it), then the rest
-    ls "$1/$2"_b*.jsonl 2>/dev/null | sed 's/.*_b\([0-9]*\)\.jsonl/\1 &/' \
+    # BUDGET=256 keeps only that budget (second-judge runs)
+    ls "$1/$2"_b${BUDGET:-*}.jsonl 2>/dev/null | sed 's/.*_b\([0-9]*\)\.jsonl/\1 &/' \
         | awk '{print ($1 == 256 ? 0 : $1), $2}' | sort -n | cut -d' ' -f2 || true
 }
 
@@ -68,6 +70,7 @@ for dmode in top1 topk native; do
         --arm-mode D=$dmode --out "$OUT/labels_D${dmode}.csv"
 done
 # 5) Phase 3 figures and tables (results/figures, or $OUT/figures for dry runs)
-FIG=results/figures; [ "${DRY:-0}" = 1 ] && FIG=$OUT/figures
+# the paper's figures are only rewritten by the main run into results/utility
+FIG=results/figures; { [ "${DRY:-0}" = 1 ] || [ "$OUT" != results/utility ]; } && FIG=$OUT/figures
 $PY scripts/make_figures.py --utility-dir "$OUT" --out-dir "$FIG"
 echo "done: $OUT/summary.csv, fidelity_vs_utility.csv, judge_check.csv, labels_D*.csv"

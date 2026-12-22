@@ -8,6 +8,7 @@ PREDICTED next states, so differences between arms come from their predictions, 
 """
 from __future__ import annotations
 
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional, Sequence, Union
@@ -34,6 +35,14 @@ def situation(obs: str) -> str:
     return "\n".join("%s: %s" % (k.capitalize(), s[k]) for k in keep if k in s)
 
 
+def merge_system(messages: List[dict]) -> List[dict]:
+    """For chat templates without a system role (LLM_NO_SYSTEM=1): put it at the top of the user turn."""
+    if not messages or messages[0]["role"] != "system":
+        return messages
+    first, rest = messages[0], messages[1:]
+    return [{"role": "user", "content": first["content"] + "\n\n" + rest[0]["content"]}] + rest[1:]
+
+
 def judge_messages(goal: str, obs: str, action: str, outcome: Outcome) -> List[dict]:
     if isinstance(outcome, str):
         result = "Resulting observation: %s" % outcome
@@ -42,7 +51,8 @@ def judge_messages(goal: str, obs: str, action: str, outcome: Outcome) -> List[d
                  "\n".join("%d. %s" % (i + 1, o) for i, o in enumerate(outcome))
     user = "Task: %s\n\nCurrent situation:\n%s\n\nAction: %s\n%s\n\n%s" % (
         goal, situation(obs), action, result, SCALE)
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    return merge_system(messages) if os.environ.get("LLM_NO_SYSTEM") == "1" else messages
 
 
 def parse_value(text: str) -> Optional[int]:
