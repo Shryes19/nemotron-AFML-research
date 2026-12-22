@@ -86,6 +86,8 @@ def main():
     p.add_argument("--no-views", action="store_true")
     p.add_argument("--sigreg-weight", type=float, default=0.03)
     p.add_argument("--pred-depth", type=int, default=4)
+    p.add_argument("--dim", type=int, default=64, help="latent size per slot")
+    p.add_argument("--slots", type=int, default=8)
     p.add_argument("--batch-size", type=int, default=None, help="transitions per batch (default 32)")
     p.add_argument("--proj-norm", choices=["batch", "layer"], default="layer")
     p.add_argument("--lr-encoder", type=float, default=2e-5)
@@ -130,7 +132,8 @@ def main():
     if not heldout or not tune:
         sys.exit("[Error] need held-out rows and tuning rows")
 
-    mcfg = D2Config(pred_depth=args.pred_depth, proj_norm=args.proj_norm)
+    mcfg = D2Config(pred_depth=args.pred_depth, proj_norm=args.proj_norm, dim=args.dim,
+                    slots=args.slots)
     tcfg = TrainConfig(seed=args.seed, use_sadl=not args.no_sadl, use_views=not args.no_views,
                        sigreg_weight=args.sigreg_weight, dec_noise=args.dec_noise,
                        lr_encoder=args.lr_encoder, lr_heads=args.lr_heads,
