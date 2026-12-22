@@ -59,6 +59,7 @@ def game_of(row: Dict) -> str:
 NOOP_ACTIONS = {
     "alfworld": frozenset({"look", "inventory"}),
     "sciworld": frozenset({"look around", "inventory", "task"}),
+    "textworld": frozenset({"look", "inventory"}),
 }
 
 
@@ -140,7 +141,7 @@ def step_true(env, env_name: str, row: Dict, action: str, cache: TrueNextCache, 
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--env", required=True, choices=["alfworld", "sciworld"])
+    p.add_argument("--env", required=True, choices=["alfworld", "sciworld", "textworld"])
     p.add_argument("--data", required=True, help="held-out transitions (.jsonl / .jsonl.gz)")
     p.add_argument("--out", required=True)
     p.add_argument("--k", type=int, default=5)

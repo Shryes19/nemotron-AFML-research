@@ -34,7 +34,7 @@ from wm.envs.base import make_env
 from wm.utility.judge import make_judge
 from wm.utility.score import choose, tie_rng
 
-MAX_STEPS = {"alfworld": 50, "sciworld": 80}  # ALFWorld: Word2World's 50-turn cap
+MAX_STEPS = {"alfworld": 50, "sciworld": 80, "textworld": 50}  # ALFWorld: Word2World's 50-turn cap
 
 
 class ExpertChooser:
@@ -120,7 +120,7 @@ def play(env, env_name: str, task_id: str, chooser, k: int = 5, max_steps: Optio
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--env", required=True, choices=["alfworld", "sciworld"])
+    p.add_argument("--env", required=True, choices=["alfworld", "sciworld", "textworld"])
     p.add_argument("--chooser", required=True, choices=["expert", "random", "oracle"])
     p.add_argument("--frac", type=float, default=0.1, help="share of held-out tasks")
     p.add_argument("--k", type=int, default=5)

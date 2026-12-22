@@ -94,7 +94,7 @@ def run_episode(env, env_name, split, task_id, ep, driver, policies, rng, seed, 
     """Roll out one episode; return the rows it produced (only for policies still needed).
     If `seen` is a set, (task_id, o_t, a_t) already in it are not recorded again.
     expert_warmup > 0: expert-driven episodes start with U[0, expert_warmup] random steps, so a
-    replanning expert (ALFWorld) reaches new states on repeated plays of the same game.
+    replanning expert (ALFWorld, TextWorld) reaches new states on repeated plays of the same game.
     late_prefix: random/llm drivers take over at k ~ U[0, gold length] when the env knows it.
     record_prob < 1: each eligible step is recorded with this probability, so a per-episode row cap
     samples steps from the whole episode instead of keeping only its first steps."""
@@ -163,7 +163,7 @@ def run_episode(env, env_name, split, task_id, ep, driver, policies, rng, seed, 
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--env", required=True, choices=["alfworld", "sciworld"])
+    p.add_argument("--env", required=True, choices=["alfworld", "sciworld", "textworld"])
     p.add_argument("--split", required=True, choices=["train", "heldout", "heldout_seen"])
     p.add_argument("--target", required=True, help="rows per policy, e.g. expert=800,random=480")
     p.add_argument("--seed", type=int, default=0)
@@ -178,7 +178,8 @@ def main(argv=None):
     p.add_argument("--dedupe", action="store_true", help="skip repeated (task_id, o_t, a_t)")
     p.add_argument("--tag", default=None, help="episode id label instead of the split name")
     p.add_argument("--expert-warmup", type=int, default=0,
-                   help="random steps (up to N) before the expert in expert episodes; ALFWorld only")
+                   help="random steps (up to N) before the expert in expert episodes; "
+                        "ALFWorld and TextWorld only")
     p.add_argument("--max-steps", type=int, default=MAX_EPISODE_STEPS, help="episode length cap")
     p.add_argument("--late-prefix", action="store_true",
                    help="drivers take over anywhere along the expert's gold path (ScienceWorld)")
@@ -204,8 +205,8 @@ def main(argv=None):
 
     env = make_env(args.env)
     policies = {name: make_policy(name, args.env) for name in set(target) | {"expert", "random"}}
-    if args.expert_warmup and args.env != "alfworld":
-        raise SystemExit("--expert-warmup needs a replanning expert (ALFWorld only)")
+    if args.expert_warmup and args.env not in ("alfworld", "textworld"):
+        raise SystemExit("--expert-warmup needs a replanning expert (ALFWorld and TextWorld only)")
     task_ids = load_task_ids(args.env, args.split)
     random.Random(args.seed).shuffle(task_ids)
     if args.tasks:

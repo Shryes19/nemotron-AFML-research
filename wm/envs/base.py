@@ -70,4 +70,7 @@ def make_env(name: str) -> TextEnv:
     if name == "sciworld":
         from wm.envs.sciworld_env import SciWorldEnv
         return SciWorldEnv()
+    if name == "textworld":
+        from wm.envs.textworld_env import TextWorldEnv
+        return TextWorldEnv()
     raise ValueError("unknown env: %s" % name)
