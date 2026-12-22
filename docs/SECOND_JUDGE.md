@@ -32,7 +32,7 @@ export LLM_BASE_URL=http://localhost:8000/v1 LLM_MODEL=hugging-quants/Meta-Llama
 # 2) score n = 256 into its own folder (true values + every arm), then the agreement tables
 PRED_ROOT=~/nemotron-AFML-research/outputs OUT=results/utility_llama BUDGET=256 bash scripts/run_utility.sh
 
-# Gemma: same, with its model id, OUT=results/utility_gemma, and LLM_NO_SYSTEM=1 if its chat
+# Gemma: same, with google/gemma-4-E4B-it (Apache 2.0, not gated; multimodal, check vLLM support), OUT=results/utility_gemma, and LLM_NO_SYSTEM=1 if its chat
 # template refuses a system message (the system text is then put at the top of the user turn).
 
 # 3) compare
@@ -40,8 +40,8 @@ python scripts/compare_judges.py --budget 256 --reference qwen --judge qwen=resu
     --judge llama=results/utility_llama --judge gemma=results/utility_gemma --out-dir results/judges
 ```
 
-Both models may need a Hugging Face account that has accepted the model's licence, with
-`huggingface-cli login` done on the box.
+Llama 3.1 is gated (licence requested 22 Dec 2026 on Shryes's account); Gemma 4 is not. The box needs
+`huggingface-cli login` with that account's token.
 
 Reported: regret per judge (`regret.csv`), paired differences (`differences.csv`),
 verdicts (`conclusions.csv`), judge-vs-judge agreement on the true values (same best action,
