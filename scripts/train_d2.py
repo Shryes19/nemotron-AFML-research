@@ -38,7 +38,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from jepa.d2 import data as d2data  # noqa: E402
-from jepa.d2.decoder import SlotDecoder, matched_sigma  # noqa: E402
+from jepa.d2.decoder import SlotDecoder, cosine_after_centering, matched_sigma  # noqa: E402
 from jepa.d2.model import D2Config, D2Model  # noqa: E402
 from jepa.d2.train import (TrainConfig, decode, encode_next, measure_c_res,  # noqa: E402
                            nearest_neighbour, predict_next, train_decoder, train_jepa)
@@ -96,6 +96,10 @@ def main():
     p.add_argument("--decoder", default=DECODER)
     p.add_argument("--grad-checkpointing", action="store_true")
     p.add_argument("--tiny", action="store_true", help="tiny random models, CPU plumbing check")
+    p.add_argument("--pilot", action="store_true",
+                   help="JEPA stage only; every --eval-every steps score the TUNING rows "
+                        "(c_res, nearest-neighbour word F1, f_H) to choose step counts")
+    p.add_argument("--eval-every", type=int, default=100)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = p.parse_args()
 
@@ -152,9 +156,39 @@ def main():
         decoder = SlotDecoder(lm, cond_dim=mcfg.slots * mcfg.dim).to(args.device)
         view = d2data.BudgetView(items, rows_info["budgets"][b], b)
         print(f"\n[Budget n={b}] seed {args.seed}, SADL {tcfg.use_sadl}, views {tcfg.use_views}")
+        if args.device.startswith("cuda"):
+            torch.cuda.reset_peak_memory_stats()
+        bank_texts = [view.get(r)["obs_next"] for r in view.rows]
+        eval_fn = None
+        if args.pilot:
+            def eval_fn(m, view=view, bank_texts=bank_texts):
+                gold_t = [t["obs_next"] for t in tune]
+                zh = predict_next(m, enc_tok, [t["obs"] for t in tune], [t["action"] for t in tune],
+                                  tcfg, args.device)
+                zt = encode_next(m, enc_tok, gold_t, tcfg, args.device)
+                bank_z = encode_next(m, enc_tok, bank_texts, tcfg, args.device)
+                fid = fidelity(nearest_neighbour(zh, bank_z, bank_texts), gold_t)
+                from jepa.d2.collapse_guard import centered_energy_fraction
+                return {"c_res": round(cosine_after_centering(zh, zt), 4),
+                        "nn_exact": fid["exact"], "nn_f1": fid["word_f1"],
+                        "f_Z_tune": round(float(centered_energy_fraction(zt)), 4)}
         hist = train_jepa(model, enc_tok, view, tcfg, args.device,
                           decoder=decoder if tcfg.joint_decoder_weight > 0 else None,
-                          dec_tok=dec_tok)
+                          dec_tok=dec_tok, eval_fn=eval_fn, eval_every=args.eval_every)
+        peak = (round(torch.cuda.max_memory_allocated() / 2**20) if args.device.startswith("cuda")
+                else None)
+        print(f"JEPA stage: {len(hist)} steps in {hist[-1]['seconds']} s, peak GPU memory {peak} MiB")
+        if args.pilot:
+            results["budgets"][b] = {"steps": len(hist), "peak_mib": peak,
+                                     "seconds": hist[-1]["seconds"],
+                                     "evals": [{"step": h["step"] + 1, **h["eval"]}
+                                               for h in hist if "eval" in h]}
+            (out / "results.json").write_text(json.dumps(results, indent=2))
+            (out / f"pilot_history_{b}.json").write_text(json.dumps(hist))
+            del model, decoder, encoder, lm
+            if args.device.startswith("cuda"):
+                torch.cuda.empty_cache()
+            continue
         c_res = measure_c_res(model, enc_tok, tune, tcfg, args.device)
         sigma = matched_sigma(c_res)
         print(f"c_res {c_res:.3f} -> sigma {sigma:.3f}")
@@ -164,14 +198,13 @@ def main():
         z_hat = predict_next(model, enc_tok, [t["obs"] for t in heldout],
                              [t["action"] for t in heldout], tcfg, args.device)
         z_true = encode_next(model, enc_tok, gold, tcfg, args.device)
-        bank_texts = [view.get(r)["obs_next"] for r in view.rows]
         bank = encode_next(model, enc_tok, bank_texts, tcfg, args.device)
         preds_dec = decode(decoder, dec_tok, z_hat, tcfg)
         preds_nn = nearest_neighbour(z_hat, bank, bank_texts)
         preds_ceiling = decode(decoder, dec_tok, z_true, tcfg)
         reach = sum(normalize(g) in {normalize(x) for x in bank_texts} for g in gold) / len(gold)
         final = {k: v for k, v in hist[-1].items() if k != "step"}
-        res = {"steps": len(hist), "final": final, "c_res": round(c_res, 4), "sigma": round(sigma, 4),
+        res = {"steps": len(hist), "peak_mib": peak, "jepa_seconds": hist[-1]["seconds"], "final": final, "c_res": round(c_res, 4), "sigma": round(sigma, 4),
                "decoder_final_loss": dec_hist[-1]["loss"],
                "fidelity": {"decoder": fidelity(preds_dec, gold), "nearest": fidelity(preds_nn, gold),
                             "true_vector_decoder": fidelity(preds_ceiling, gold),

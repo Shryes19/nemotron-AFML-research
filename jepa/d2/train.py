@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import math
 import random
+import time
 from dataclasses import asdict, dataclass
 
 import torch
@@ -130,7 +131,9 @@ def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[di
 
 
 def train_jepa(model: D2Model, enc_tok, view: BudgetView, cfg: TrainConfig, device: str,
-               log=print, decoder: SlotDecoder | None = None, dec_tok=None) -> list[dict]:
+               log=print, decoder: SlotDecoder | None = None, dec_tok=None,
+               eval_fn=None, eval_every: int = 0) -> list[dict]:
+    """eval_fn(model) -> dict is called every `eval_every` steps and at the end (pilot mode)."""
     torch.manual_seed(cfg.seed)
     rng = random.Random(cfg.seed)
     guard = CollapseGuard(use_sadl=cfg.use_sadl, sigreg_weight=cfg.sigreg_weight,
@@ -145,6 +148,7 @@ def train_jepa(model: D2Model, enc_tok, view: BudgetView, cfg: TrainConfig, devi
     stream = batches(view, cfg.batch_size, cfg.seed)
     history = []
     model.train()
+    t_start = time.time()
     for step in range(total):
         scale = cosine_schedule(step, total, cfg.warmup_frac)
         for g, lr in zip(opt.param_groups, base):
@@ -159,12 +163,17 @@ def train_jepa(model: D2Model, enc_tok, view: BudgetView, cfg: TrainConfig, devi
         gnorm = torch.nn.utils.clip_grad_norm_(params, cfg.grad_clip)
         opt.step()
         row = {"step": step, "loss": float(loss.detach()), "grad_norm": float(gnorm),
+               "seconds": round(time.time() - t_start, 2),
                **{k: float(v) for k, v in metrics.items()}}
+        if eval_fn is not None and eval_every and ((step + 1) % eval_every == 0 or step == total - 1):
+            row["eval"] = eval_fn(model)
+            model.train()
+            log(f"eval at step {step + 1}: " + " ".join(f"{k} {v}" for k, v in row["eval"].items()))
         history.append(row)
         if step % max(1, total // 20) == 0 or step == total - 1:
             log(f"step {step}/{total} loss {row['loss']:.4f} pred {row['pred_loss']:.4f} "
                 f"f_H {row['input_centered_energy_fraction']:.3f} "
-                f"f_Z {row['output_centered_energy_fraction']:.3f}")
+                f"f_Z {row['output_centered_energy_fraction']:.3f} ({row['seconds']:.0f} s)")
     return history
 
 
