@@ -11,7 +11,7 @@ python -m wm.schema path/to/file.jsonl
 | Field | Type | Meaning |
 |---|---|---|
 | `transition_id` | str | `{episode_id}-s{step:03d}`, unique |
-| `env` | str | `alfworld` or `sciworld` |
+| `env` | str | `alfworld`, `sciworld` or `textworld` |
 | `split` | str | `train` (from Word2World train ids), `heldout` (from Word2World test ids) or `heldout_seen` (ScienceWorld train-split variations reserved in `splits/sciworld_heldout_seen.txt`, never used for training). Split is by task instance, never by transition |
 | `task_id` | str | Word2World/AgentGym item id, e.g. `alfworld_17`, `sciworld_3491` |
 | `task_type` | str | ALFWorld task family or ScienceWorld task name |
@@ -93,6 +93,50 @@ ScienceWorld's heating, melting and measuring steps come 30-60 steps into a task
 ```bash
 python -m wm.export_buffers --env alfworld --train data/raw/alfworld_train.jsonl.gz --heldout data/raw/alfworld_heldout.jsonl.gz --provisional
 ```
+
+## TextWorld (cooking games)
+
+Fourth environment: 102 games made with TextWorld 1.8.0 (`wm/envs/textworld_env.py`). Six families, each with 2 training games (seeds ending in 001-002) and 15 held-out games (501-515):
+
+| Family | What the player must do | Rooms |
+|---|---|---|
+| `cook` | cook 2 ingredients | 1 |
+| `cut` | cut 2 ingredients | 1 |
+| `cookcut` | cook and cut 3 ingredients | 1 |
+| `open` | find 2 ingredients behind closed doors and containers | 6 |
+| `nav` | the same with cooking | 9 |
+| `full` | everything, 3 ingredients | 12 |
+
+Exact commands (Linux, from the repo root, in TextWorld's own venv):
+
+```bash
+python3 -m venv ~/tw-venv && ~/tw-venv/bin/pip install textworld==1.8.0 pytest pyyaml requests
+export PATH=~/tw-venv/bin:$PATH
+bash scripts/make_textworld_games.sh        # 102 games, about 10 minutes
+python scripts/make_textworld_splits.py     # 12 train, 90 test, 14 with only new recipe foods
+python -m wm.collect --env textworld --split train --tasks splits/textworld_games12.txt --dedupe --tag games --expert-warmup 8 --target expert=900,random=540 --seed 0 --max-episodes 3000 --out data/raw/textworld_games.jsonl
+python -m wm.collect --env textworld --split heldout --balance-by task_type --max-rows-per-episode 4 --record-prob 0.4 --dedupe --target expert=180,random=108 --seed 0 --out data/raw/textworld_heldout.jsonl
+python -m wm.schema data/raw/textworld_games.jsonl data/raw/textworld_heldout.jsonl
+python -m wm.branch_states --env textworld --data data/raw/textworld_heldout.jsonl --out data/eval/textworld_branched_states.jsonl --k 5 --seed 0
+python -m wm.export_buffers --env textworld --train data/raw/textworld_games.jsonl --single data/buffers/textworld_games.jsonl
+python -m wm.export_buffers --env textworld --train data/raw/textworld_heldout.jsonl --single data/eval/textworld_heldout_buffer.jsonl
+```
+
+| File | Rows |
+|---|---|
+| `data/buffers/textworld_games.jsonl` | 1,440 from 12 games (116-127 per game; 900 expert, 540 random) |
+| `data/eval/textworld_heldout_buffer.jsonl` | 288 from 82 games (180 expert, 108 random) |
+| `data/eval/textworld_branched_states.jsonl` | 261 states from 81 games: cook 48, cookcut 47, cut 48, full 38, nav 43, open 37 |
+
+- **Held-out games:** no held-out game is a training game. They test unseen food and preparation combinations, not unseen foods: TextWorld's `--split test` mixes new foods with training foods prepared in a new way. 76 of the 90 held-out games use at least one training food in the recipe, but never with the same preparation.
+- **New-foods subset:** `splits/textworld_test_new_foods.json` lists the 14 held-out games whose recipe uses no training recipe food (37 branched states, from 12 of the games). In 8 of the 14 (`never_in_training: true`, 18 branched states) those foods are in no training game at all; in the other 6, at least one was lying unused in a training game.
+- **Reporting:** the main result uses all 261 branched states. The new-foods subset is a small extra result: write it as "14 games, 37 states" (2 of the 14 games have no states) and give confidence intervals. The 8 stricter games (18 states) go only in a footnote or the appendix, with no claim made from them.
+- **Held-out target:** 288 rows instead of 240, because 240 gave only 24 `full` states (the minimum is 25 per family).
+- **Failed actions:** the random policy uses only admissible actions here, so the action-failure capability is nearly empty.
+- **No score text:** `clean()` removes the status bar and every score sentence. The data was collected before the score rule was added, and "Your score has just gone up by one point." was then removed from the saved files with the same rule. It was in 700 of the 1,440 training answers, and in 154 of the 261 branched states only the expert's action got it. After the removal, two pairs of training rows are identical apart from their ids; they are kept, so the buffer stays at 1,440 rows. Collecting again with `--dedupe` would replace the repeats.
+- **Losing:** some actions end the game ("*** You lost! ***"), for example eating an ingredient. These rows are kept.
+- **Answer length** (`obs_next`, Qwen2.5 tokenizer, training buffer): median 9 tokens, 3.0% over 128, longest 242.
+- **Rebuilding games:** the same seed gives a game that plays the same, but the `.z8` file is not byte-identical.
 
 ## Branched states for decision utility
 
