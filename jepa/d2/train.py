@@ -51,7 +51,7 @@ class TrainConfig:
     use_views: bool = True
     joint_decoder_weight: float = 0.0   # > 0 only for the joint ablation
     # decoder stage
-    dec_steps: int = 300
+    dec_steps: int = 2000         # overnight 2: 2000 > 1000 > 300 at n = 1024, no change at 256
     dec_lr: float = 3e-5          # PRH LLM decoder
     dec_lr_prefix: float = 1e-3
     dec_batch_size: int = 32
