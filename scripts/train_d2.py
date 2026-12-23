@@ -110,6 +110,9 @@ def main():
                    help="JEPA stage only; every --eval-every steps score the TUNING rows "
                         "(c_res, nearest-neighbour word F1, f_H) to choose step counts")
     p.add_argument("--eval-every", type=int, default=100)
+    p.add_argument("--all-spare", action="store_true",
+                   help="DATA-CEILING diagnostic, outside the fair comparison: train on every row "
+                        "that is not held out and not a tuning row (ignores --budgets)")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = p.parse_args()
 
@@ -128,7 +131,15 @@ def main():
                else [items[i] for i in rows_info["val_rows"]])
     if args.max_heldout:
         heldout = heldout[:args.max_heldout]
-    tune = [items[i] for i in d2data.tuning_rows(rows_info, len(items), limit=200)]
+    tune_idx = d2data.tuning_rows(rows_info, len(items), limit=200)
+    tune = [items[i] for i in tune_idx]
+    if args.all_spare:
+        blocked = set(rows_info["val_rows"]) | set(tune_idx)
+        allrows = [i for i in range(len(items)) if i not in blocked]
+        rows_info = {**rows_info, "budgets": {**rows_info["budgets"], len(allrows): allrows}}
+        args.budgets = [len(allrows)]
+        print(f"[data ceiling] training on all {len(allrows)} spare rows "
+              f"(not held out, not tuning); NOT part of the fair comparison")
     if not heldout or not tune:
         sys.exit("[Error] need held-out rows and tuning rows")
 
@@ -159,7 +170,7 @@ def main():
     results = {"env": args.env, "buffer": args.buffer, "rows": args.rows, "seed": args.seed,
                "model": vars(mcfg), "train": tcfg.to_dict(), "encoder": args.encoder,
                "decoder": args.decoder, "n_heldout": len(heldout), "n_tune": len(tune),
-               "budgets": {}}
+               "data_ceiling": bool(args.all_spare), "budgets": {}}
     for b in args.budgets:
         if b not in rows_info["budgets"]:
             print(f"[skip] budget {b} not in rows file")
