@@ -36,7 +36,7 @@ from .views import reshuffled_view
 @dataclass
 class TrainConfig:
     batch_size: int = 32          # 64 overflowed the 12 GB card at n = 1024 (pilot, 22 Dec)
-    epochs: float = 16.0          # pilot 22 Dec: n=1024 plateaus ~500 steps; gives 300 steps up to n=512, 512 at n=1024
+    epochs: float = 64.0          # run 3 (23 Dec): 16 -> 32 -> 64 epochs kept improving held-out exact match
     min_steps: int = 300          # pilot 22 Dec: n=32 plateaus by ~200-300 steps
     lr_encoder: float = 2e-5      # pretrained ModernBERT
     lr_heads: float = 2e-4        # pooler, neck, projector, predictor (SADL's lr)
@@ -52,6 +52,7 @@ class TrainConfig:
     joint_decoder_weight: float = 0.0   # > 0 only for the joint ablation
     # decoder stage
     dec_steps: int = 2000         # overnight 2: 2000 > 1000 > 300 at n = 1024, no change at 256
+                                  # (train_d2.py uses 300 for n <= 256 unless --dec-steps is given)
     dec_lr: float = 3e-5          # PRH LLM decoder
     dec_lr_prefix: float = 1e-3
     dec_batch_size: int = 32

@@ -73,6 +73,41 @@ def fidelity(preds: list[str], gold: list[str]) -> dict:
     return {"exact": round(em, 4), "word_f1": round(f1, 4), "n": len(gold)}
 
 
+# Answer fields in the branched-state files: never copied into the prediction files.
+_DROP = ("obs", "actions", "gold_action", "gold_index", "gold_next", "action_prefix")
+
+
+@torch.no_grad()
+def write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_texts, budget, bdir):
+    """Predict every candidate action's next state for the decision-utility scorer.
+
+    Only this budget's own next-state texts can be returned by the nearest-neighbour read-out
+    (the same rule as old D's scripts/jepa_predict_candidates.py)."""
+    queries = [json.loads(line) for line in open(args.queries, encoding="utf-8") if line.strip()]
+    bad = [q.get("id", i) for i, q in enumerate(queries) if not q.get("obs") or not q.get("actions")]
+    if bad:
+        sys.exit(f"[Error] queries missing 'obs' or 'actions': {bad[:5]}")
+    b_flat = torch.nn.functional.normalize(bank.reshape(bank.size(0), -1).float(), dim=-1)
+    k = min(args.k, len(bank_texts))
+    n_act = 0
+    with open(bdir / "candidates_nn.jsonl", "w", encoding="utf-8") as f_nn, \
+            open(bdir / "candidates_dec.jsonl", "w", encoding="utf-8") as f_dec:
+        for q in queries:
+            acts = list(q["actions"])
+            z = predict_next(model, enc_tok, [q["obs"]] * len(acts), acts, tcfg, args.device)
+            a = torch.nn.functional.normalize(z.reshape(z.size(0), -1).float(), dim=-1)
+            sims, idx = (a @ b_flat.T).topk(k, dim=-1)
+            keep = {kk: v for kk, v in q.items() if kk not in _DROP and not kk.startswith("true_")}
+            f_nn.write(json.dumps({**keep, "budget": budget, "arm": "D2-nn", "candidates": [
+                {"action": act, "topk": [{"text": bank_texts[int(i)], "sim": round(float(sv), 4)}
+                                         for sv, i in zip(srow, irow)]}
+                for act, srow, irow in zip(acts, sims, idx)]}) + "\n")
+            f_dec.write(json.dumps({**keep, "budget": budget, "arm": "D2-dec", "actions": acts,
+                                    "pred_next": decode(decoder, dec_tok, z, tcfg)}) + "\n")
+            n_act += len(acts)
+    print(f"[candidates] {len(queries)} states, {n_act} actions -> {bdir}/candidates_*.jsonl")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--env", required=True)
@@ -110,6 +145,12 @@ def main():
                    help="JEPA stage only; every --eval-every steps score the TUNING rows "
                         "(c_res, nearest-neighbour word F1, f_H) to choose step counts")
     p.add_argument("--eval-every", type=int, default=100)
+    p.add_argument("--queries", default=None,
+                   help="branched states (data/eval/<env>_branched_states.jsonl): after each budget, "
+                        "write candidate predictions for decision-utility scoring: "
+                        "budget_<n>/candidates_nn.jsonl (JEPA top-k format) and "
+                        "budget_<n>/candidates_dec.jsonl (generic format, decoder text)")
+    p.add_argument("--k", type=int, default=5, help="nearest states per candidate action")
     p.add_argument("--all-spare", action="store_true",
                    help="DATA-CEILING diagnostic, outside the fair comparison: train on every row "
                         "that is not held out and not a tuning row (ignores --budgets)")
@@ -180,6 +221,8 @@ def main():
         encoder, enc_tok, lm, dec_tok = load_models(args, mcfg, args.device)
         model = D2Model(encoder, mcfg).to(args.device)
         decoder = SlotDecoder(lm, cond_dim=mcfg.slots * mcfg.dim).to(args.device)
+        if args.dec_steps is None:   # overnight 2: more decoder steps help at n = 1024, not at 256
+            tcfg.dec_steps = 300 if b <= 256 else 2000
         view = d2data.BudgetView(items, rows_info["budgets"][b], b)
         print(f"\n[Budget n={b}] seed {args.seed}, SADL {tcfg.use_sadl}, views {tcfg.use_views}")
         if args.device.startswith("cuda"):
@@ -244,6 +287,7 @@ def main():
                             "true_vector_decoder": fidelity(preds_ceiling, gold),
                             "reach": round(reach, 4)},
                "seconds": round(time.time() - t0, 1)}
+        res["dec_steps"] = tcfg.dec_steps
         results["budgets"][b] = res
         print(json.dumps(res["fidelity"]))
         bdir = out / f"budget_{b}"
@@ -253,6 +297,8 @@ def main():
             for t, pd, pn, pc in zip(heldout, preds_dec, preds_nn, preds_ceiling):
                 f.write(json.dumps({"obs_next": t["obs_next"], "decoder": pd, "nearest": pn,
                                     "true_vector_decoder": pc}) + "\n")
+        if args.queries:
+            write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_texts, b, bdir)
         if not args.tiny and not args.no_checkpoint:
             torch.save({"model": model.state_dict(), "decoder": decoder.state_dict(),
                         "train_rows": view.rows, "budget": b, "config": results["model"],
