@@ -38,7 +38,7 @@ from jepa.compute import track  # noqa: E402
 from sft.data import (check_rows, fidelity, holdout_games_split, load_rows,  # noqa: E402
                       pick_prediction_fields, read_jsonl)
 from sft.model import (generate, load_lora_model, load_tokenizer, n_trainable,  # noqa: E402
-                       steps_for, tokenize_example, tokenize_prompt, train_lora)
+                       pred_token_id, steps_for, tokenize_example, tokenize_prompt, train_lora)
 
 # Which files belong to each environment (same buffers and branched states as arm D).
 ENVS = {
@@ -102,6 +102,10 @@ def main():
     p.add_argument("--pilot-steps", type=int, default=480)
     p.add_argument("--pilot-val", type=int, default=200, help="held-out rows scored in the pilot")
     p.add_argument("--seed", type=int, default=None)
+    # arm D3 = LLM-JEPA: F plus the JEPA loss (Huang, LeCun & Balestriero 2025), see sft/model.py
+    p.add_argument("--jepa-lambda", type=float, default=None,
+                   help="> 0 turns on the LLM-JEPA loss (arm D3); default sft.jepa_lambda or 0 (arm F)")
+    p.add_argument("--jepa-k", type=int, default=None, help="[PRED] tokens (paper searches 0-4)")
     args = p.parse_args()
 
     cfg_all = load_config(args.config)
@@ -110,6 +114,13 @@ def main():
         cfg["epochs"] = args.epochs
     if args.min_steps is not None:
         cfg["min_steps"] = args.min_steps
+    if args.jepa_lambda is not None:
+        cfg["jepa_lambda"] = args.jepa_lambda
+    if args.jepa_k is not None:
+        cfg["jepa_k"] = args.jepa_k
+    arm = "D3" if float(cfg.get("jepa_lambda", 0) or 0) > 0 else "F"
+    if arm == "D3" and args.pred_dir == "outputs/sft_candidates":
+        args.pred_dir = "outputs/d3_candidates"   # never overwrite arm F's files
     seed = args.seed if args.seed is not None else int(cfg_all.get("seed", 42))
     model_name = args.model or cfg.get("model_name", "Qwen/Qwen2.5-1.5B-Instruct")
     max_len = int(cfg.get("max_seq_len", 1024))
@@ -119,7 +130,10 @@ def main():
 
     items = read_jsonl(E["buffer"])
     tok = load_tokenizer(model_name)
-    print(f"[SFT] env={args.env}  model={model_name}  buffer={E['buffer']} ({len(items)} rows)  "
+    if arm == "D3":
+        cfg["_pred_token_id"] = pred_token_id(tok, cfg.get("jepa_pred_token", "<|fim_middle|>"))
+        print(f"[D3] LLM-JEPA on: lambda={cfg['jepa_lambda']}  k={cfg.get('jepa_k', 1)}")
+    print(f"[{arm}] env={args.env}  model={model_name}  buffer={E['buffer']} ({len(items)} rows)  "
           f"device={args.device}")
 
     def examples_for(idx):
@@ -141,7 +155,7 @@ def main():
     rows = load_rows(E["rows"])
     check_rows(rows, len(items))
     budgets = sorted(args.budgets or rows["budgets"])
-    out_dir = Path(args.out or f"outputs/sft/{args.env}")
+    out_dir = Path(args.out or (f"outputs/sft/{args.env}" if arm == "F" else f"outputs/d3/{args.env}"))
     out_dir.mkdir(parents=True, exist_ok=True)
 
     tests = {name: read_jsonl(path) for name, path in E["tests"].items()}
@@ -177,13 +191,13 @@ def main():
         ex = examples_for(rows["budgets"][b])
         model = load_lora_model(model_name, cfg, args.device, seed=seed)
         print(f"[SFT] LoRA trainable params: {n_trainable(model) / 1e6:.1f}M")
-        with track("sft_train", arm="F", env=args.env, game="*", n=b, steps=steps):
+        with track("sft_train", arm=arm, env=args.env, game="*", n=b, steps=steps):
             hist = train_lora(model, ex, steps, cfg, args.device, seed=seed)
         model.save_pretrained(str(bdir / "adapter"))
 
         res = {"budget": b, "steps": steps, "train_seconds": hist["seconds"],
                "final_loss": hist["loss"][-1], "fidelity": {}}
-        with track("sft_predict", arm="F", env=args.env, game="*", n=b):
+        with track("sft_predict", arm=arm, env=args.env, game="*", n=b):
             for name, rws in tests.items():
                 t0 = time.time()
                 preds = generate(model, tok, test_prompts[name], max_new, gen_bs, args.device)
@@ -200,7 +214,7 @@ def main():
                 out, k = [], 0
                 for s in states:
                     m = len(s["actions"])
-                    out.append({"id": s["id"], "arm": "F", "budget": b, "actions": s["actions"],
+                    out.append({"id": s["id"], "arm": arm, "budget": b, "actions": s["actions"],
                                 "pred_next": preds[k:k + m]})
                     k += m
                 path = Path(args.pred_dir) / f"{name}_b{b}.jsonl"
@@ -232,6 +246,7 @@ def main():
 def run_pilot(args, cfg, items, model_name, seed, examples_for, prompts_for, max_new, gen_bs, tok):
     """Train at a small and a large budget on rows from 10 training games, score on rows
     from 2 other training games at several step counts. Test buffers are never touched."""
+    arm = "D3" if float(cfg.get("jepa_lambda", 0) or 0) > 0 else "F"
     val_idx, pool, held = holdout_games_split(items, 2, seed)
     rng = random.Random(seed)
     if len(val_idx) > args.pilot_val:
@@ -247,9 +262,11 @@ def run_pilot(args, cfg, items, model_name, seed, examples_for, prompts_for, max
         marks.append(args.pilot_steps)
     print(f"[Pilot] held-out games {held} ({len(val)} rows scored); budgets {budgets}; "
           f"{args.pilot_steps} steps; scored at steps {marks}")
-    out_dir = Path(args.out or f"outputs/sft/pilot_{args.env}")
+    out_dir = Path(args.out or (f"outputs/sft/pilot_{args.env}" if arm == "F"
+                                else f"outputs/d3/pilot_{args.env}_l{cfg['jepa_lambda']}_k{cfg.get('jepa_k', 1)}"))
     out_dir.mkdir(parents=True, exist_ok=True)
-    result = {"held_out_games": held, "n_val": len(val), "budgets": {}}
+    result = {"arm": arm, "jepa_lambda": cfg.get("jepa_lambda", 0), "jepa_k": cfg.get("jepa_k"),
+              "held_out_games": held, "n_val": len(val), "budgets": {}}
 
     for b in budgets:
         if b > len(pool):
@@ -268,12 +285,12 @@ def run_pilot(args, cfg, items, model_name, seed, examples_for, prompts_for, max
         model.eval()
         zero = score(0)
         zero["step"] = 0
-        with track("sft_train", arm="F", env=args.env, game="*", n=b, steps=args.pilot_steps,
+        with track("sft_train", arm=arm, env=args.env, game="*", n=b, steps=args.pilot_steps,
                    pilot=True):
             hist = train_lora(model, ex, args.pilot_steps, cfg, args.device, seed=seed,
                               eval_fn=score, eval_at=marks)
         result["budgets"][b] = {"evals": [zero] + hist["evals"], "loss": hist["loss"],
-                                "seconds": hist["seconds"]}
+                                "jepa": hist.get("jepa"), "seconds": hist["seconds"]}
         del model
         if args.device.startswith("cuda"):
             torch.cuda.empty_cache()

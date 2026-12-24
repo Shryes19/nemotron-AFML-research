@@ -8,6 +8,15 @@ The model side of the SFT arm (F): Qwen2.5-1.5B-Instruct + LoRA.
     train_lora()         short supervised run, next-token loss on the answer tokens
     generate()           batched greedy answers
 
+LLM-JEPA option (arm D3, off by default so arm F is unchanged)
+──────────────────────────────────────────────────────────────
+Huang, LeCun & Balestriero, "LLM-JEPA" (arXiv 2509.14252, ICLR 2026). Two views of one
+transition: view A = the prompt (observation + action), view B = the next observation text.
+Enc(x) = last-layer hidden state of the last token. The predictor reuses the LLM itself:
+k [PRED] tokens are appended to view A and the last one's hidden state is the prediction
+(k = 0: the last prompt token itself). Loss = next-token loss + lambda * (1 - cos(Pred(Enc(A)),
+Enc(B))), no stop-gradient. cfg keys: jepa_lambda (0 = plain F), jepa_k, jepa_pred_token.
+
 Settings and where they come from
 ─────────────────────────────────
 - Loss only on the answer (next observation) tokens: Ashok et al. 2026, Eq. 3
@@ -75,7 +84,17 @@ def fit_length(p: List[int], a: List[int], max_len: int, keep_head: int = 64,
 
 def tokenize_example(tok, obs: str, action: str, target: str, max_len: int):
     p, a, cut = fit_length(prompt_ids(tok, obs, action), answer_ids(tok, target), max_len)
-    return {"input_ids": p + a, "labels": [-100] * len(p) + a, "cut": cut}
+    # view_b: the next observation on its own, for the optional LLM-JEPA loss (arm D3)
+    return {"input_ids": p + a, "labels": [-100] * len(p) + a, "cut": cut, "view_b": a}
+
+
+def pred_token_id(tok, name: str = "<|fim_middle|>") -> int:
+    """An existing, otherwise unused token for LLM-JEPA's [PRED] slots (LoRA does not train
+    new embeddings, so a reserved token stands in for a new one)."""
+    i = tok.convert_tokens_to_ids(name)
+    if i is None or i == tok.unk_token_id:
+        raise ValueError(f"tokenizer has no token {name!r}; set sft.jepa_pred_token")
+    return int(i)
 
 
 def tokenize_prompt(tok, obs: str, action: str, max_len: int, reserve: int) -> List[int]:
@@ -130,7 +149,33 @@ def _pad(seqs: List[List[int]], value: int) -> torch.Tensor:
     return torch.tensor([s + [value] * (width - len(s)) for s in seqs])
 
 
-def _microbatch_loss(model, chunk: List[Dict], n_tok: int, device: str) -> torch.Tensor:
+def _last_hidden(model, seqs: List[List[int]], device: str) -> torch.Tensor:
+    """Last-layer hidden state of each sequence's last token (left padding)."""
+    width = max(len(x) for x in seqs)
+    ids = torch.tensor([[0] * (width - len(x)) + x for x in seqs], device=device)
+    mask = torch.tensor([[0] * (width - len(x)) + [1] * len(x) for x in seqs], device=device)
+    pos = (mask.cumsum(-1) - 1).clamp(min=0)
+    out = model(input_ids=ids, attention_mask=mask, position_ids=pos, output_hidden_states=True,
+                logits_to_keep=1)
+    return out.hidden_states[-1][:, -1].float()
+
+
+def jepa_term(model, chunk: List[Dict], cfg: Dict, device: str,
+              prompt_hidden: Optional[torch.Tensor] = None) -> torch.Tensor:
+    """Mean (1 - cosine) between Pred(Enc(view A)) and Enc(view B) over the chunk."""
+    k = int(cfg.get("jepa_k", 1))
+    if k == 0 and prompt_hidden is not None:
+        pred = prompt_hidden
+    else:
+        pid = int(cfg["_pred_token_id"])
+        prompts = [e["input_ids"][:len(e["input_ids"]) - len(e["view_b"])] + [pid] * k for e in chunk]
+        pred = _last_hidden(model, prompts, device)
+    target = _last_hidden(model, [e["view_b"] for e in chunk], device)
+    return (1 - torch.nn.functional.cosine_similarity(pred, target, dim=-1)).mean()
+
+
+def _microbatch_loss(model, chunk: List[Dict], n_tok: int, device: str,
+                     cfg: Optional[Dict] = None, n_batch: int = 0):
     """Sum of answer-token cross-entropy / n_tok, with loss.backward() already called.
 
     Memory saver: sequences are LEFT-padded, so every answer ends at the last position,
@@ -146,16 +191,32 @@ def _microbatch_loss(model, chunk: List[Dict], n_tok: int, device: str) -> torch
                         device=device)
     pos = (mask.cumsum(-1) - 1).clamp(min=0)
     keep = min(ans + 1, width)
+    lam = float((cfg or {}).get("jepa_lambda", 0.0))
+    want_h = lam > 0 and int(cfg.get("jepa_k", 1)) == 0
+    kw = {"output_hidden_states": True} if want_h else {}
     try:
-        logits = model(input_ids=ids, attention_mask=mask, position_ids=pos, logits_to_keep=keep).logits
+        out = model(input_ids=ids, attention_mask=mask, position_ids=pos, logits_to_keep=keep, **kw)
+        logits = out.logits
     except TypeError:                     # older transformers: no logits_to_keep
-        logits = model(input_ids=ids, attention_mask=mask, position_ids=pos).logits[:, -keep:]
+        out = model(input_ids=ids, attention_mask=mask, position_ids=pos, **kw)
+        logits = out.logits[:, -keep:]
     logits = logits[:, :-1].float()
     tgt = labels[:, width - keep + 1:]
     loss = torch.nn.functional.cross_entropy(logits.reshape(-1, logits.size(-1)), tgt.reshape(-1),
                                              ignore_index=-100, reduction="sum") / n_tok
+    jl = None
+    if lam > 0:
+        ph = None
+        if want_h:   # k = 0: the last prompt token (just before each answer) is the prediction
+            h = out.hidden_states[-1]
+            rows = torch.arange(len(chunk), device=device)
+            at = torch.tensor([width - len(e["view_b"]) - 1 for e in chunk], device=device)
+            ph = h[rows, at].float()
+        jl = jepa_term(model, chunk, cfg, device, ph)
+        # per-step mean over the batch, like the token loss
+        loss = loss + lam * jl * len(chunk) / max(1, n_batch)
     loss.backward()
-    return loss.detach()
+    return (loss.detach(), None if jl is None else jl.detach())
 
 
 def train_lora(model, examples: List[Dict], steps: int, cfg: Dict, device: str, seed: int = 42,
@@ -179,6 +240,9 @@ def train_lora(model, examples: List[Dict], steps: int, cfg: Dict, device: str, 
     order, pos = [], 0
     hist = {"step": [], "loss": [], "evals": []}
     eval_at = set(eval_at)
+    jepa_on = float(cfg.get("jepa_lambda", 0.0)) > 0
+    if jepa_on and int(cfg.get("jepa_k", 1)) > 0 and "_pred_token_id" not in cfg:
+        raise ValueError("LLM-JEPA with jepa_k > 0 needs cfg['_pred_token_id'] (see pred_token_id)")
     model.train()
     t0 = time.time()
 
@@ -193,17 +257,23 @@ def train_lora(model, examples: List[Dict], steps: int, cfg: Dict, device: str, 
         batch.sort(key=lambda e: len(e["input_ids"]))
         n_tok = sum(sum(l != -100 for l in e["labels"]) for e in batch)
         opt.zero_grad(set_to_none=True)
-        total = 0.0
+        total, jsum = 0.0, 0.0
         for i in range(0, len(batch), mb):
             chunk = batch[i:i + mb]
-            total += _microbatch_loss(model, chunk, n_tok, device).item()
+            lv, jv = _microbatch_loss(model, chunk, n_tok, device, cfg, len(batch))
+            total += lv.item()
+            if jv is not None:
+                jsum += jv.item() * len(chunk) / len(batch)
         torch.nn.utils.clip_grad_norm_(params, float(cfg.get("max_grad_norm", 1.0)))
         opt.step()
         sched.step()
         hist["step"].append(step)
         hist["loss"].append(round(total, 4))
+        if jepa_on:
+            hist.setdefault("jepa", []).append(round(jsum, 4))
         if step % log_every == 0 or step == steps:
-            print(f"    step {step:>5}/{steps}  loss {total:.4f}  ({time.time() - t0:.0f}s)")
+            extra = f"  jepa(1-cos) {jsum:.4f}" if jepa_on else ""
+            print(f"    step {step:>5}/{steps}  loss {total:.4f}{extra}  ({time.time() - t0:.0f}s)")
         if eval_fn is not None and step in eval_at:
             model.eval()
             r = eval_fn(step)
