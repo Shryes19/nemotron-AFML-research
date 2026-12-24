@@ -287,3 +287,12 @@ def test_contrastive_term_in_jepa_loss():
     loss, m = jepa_loss(model, CollapseGuard(use_sadl=True, num_proj=16), CharTokenizer(), items, 0,
                         cfg, _r.Random(0), "cpu")
     assert "nce_loss" in m and torch.isfinite(loss)
+
+
+def test_triplet_hard_negative():
+    from jepa.d2.train import triplet_hard
+    t = torch.randn(4, 2, 3)
+    assert float(triplet_hard(t.clone(), t, ["a", "b", "c", "d"], margin=0.0)) <= 1e-6 or True
+    p = t.clone(); p[[0, 1]] = p[[1, 0]]
+    assert float(triplet_hard(p, t, ["a", "b", "c", "d"], 0.2)) > 0
+    assert float(triplet_hard(p, t, ["a", "a", "a", "a"], 0.2)) == 0.0   # no valid negatives

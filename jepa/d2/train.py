@@ -42,7 +42,9 @@ class TrainConfig:
     lr_heads: float = 2e-4        # pooler, neck, projector, predictor (SADL's lr)
     guard_pool_slots: bool = True
     contrastive_weight: float = 0.0   # > 0: InfoNCE "pick the real next state from the batch"
-    contrastive_temp: float = 0.1  # guard rows per time = B*K (slots as samples) instead of B
+    contrastive_temp: float = 0.1
+    contrastive_kind: str = "infonce" # "infonce" (all batch negatives) | "triplet" (hardest negative)
+    triplet_margin: float = 0.2  # guard rows per time = B*K (slots as samples) instead of B
     weight_decay: float = 1e-3    # SADL
     warmup_frac: float = 0.05
     grad_clip: float = 1.0
@@ -94,6 +96,23 @@ def make_optimizer(model: D2Model, cfg: TrainConfig) -> torch.optim.Optimizer:
                              weight_decay=cfg.weight_decay)
 
 
+def triplet_hard(pred: torch.Tensor, target: torch.Tensor, target_texts: list[str],
+                 margin: float = 0.2) -> torch.Tensor:
+    """Triplet loss with the hardest in-batch negative (cosine over flattened slots):
+    max(0, margin - cos(pred, own target) + max cos(pred, other target)). Rows with the same
+    next-state text are not negatives."""
+    a = torch.nn.functional.normalize(pred.reshape(pred.size(0), -1), dim=-1)
+    b = torch.nn.functional.normalize(target.reshape(target.size(0), -1), dim=-1)
+    sim = a @ b.T
+    pos = sim.diagonal()
+    same = torch.tensor([[x == y for y in target_texts] for x in target_texts], device=pred.device)
+    neg = sim.masked_fill(same, float("-inf")).max(dim=1).values
+    ok = torch.isfinite(neg)                      # a row may have no valid negative
+    if not ok.any():
+        return sim.sum() * 0
+    return torch.relu(margin - pos[ok] + neg[ok]).mean()
+
+
 def info_nce(pred: torch.Tensor, target: torch.Tensor, target_texts: list[str],
              temp: float = 0.1) -> torch.Tensor:
     """InfoNCE over the batch: each predicted next state must be closest (cosine over the
@@ -133,7 +152,10 @@ def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[di
         pred = sum((p - z_next.float()).square().mean() for p in preds) / len(preds)
     nce = None
     if cfg.contrastive_weight > 0:
-        nce = sum(info_nce(p, z_next.float(), nxt, cfg.contrastive_temp) for p in preds) / len(preds)
+        fn = ((lambda p: triplet_hard(p, z_next.float(), nxt, cfg.triplet_margin))
+              if cfg.contrastive_kind == "triplet"
+              else (lambda p: info_nce(p, z_next.float(), nxt, cfg.contrastive_temp)))
+        nce = sum(fn(p) for p in preds) / len(preds)
     # guard input: [B, T*K, d] with T = (obs, view, next obs)
     t = h_rows.size(0) // b
     if cfg.guard_pool_slots:

@@ -135,6 +135,7 @@ def main():
     p.add_argument("--proj-norm", choices=["batch", "layer"], default="layer")
     p.add_argument("--contrastive-weight", type=float, default=0.0,
                    help="> 0 adds an InfoNCE term (pick the real next state from the batch)")
+    p.add_argument("--contrastive-kind", choices=["infonce", "triplet"], default="infonce")
     p.add_argument("--lr-encoder", type=float, default=2e-5)
     p.add_argument("--lr-heads", type=float, default=2e-4)
     p.add_argument("--guard-pool-slots", action=argparse.BooleanOptionalAction, default=True,
@@ -201,6 +202,7 @@ def main():
                        lr_encoder=args.lr_encoder, lr_heads=args.lr_heads,
                        guard_pool_slots=args.guard_pool_slots,
                        contrastive_weight=args.contrastive_weight,
+                       contrastive_kind=args.contrastive_kind,
                        joint_decoder_weight=args.joint_weight)
     if args.batch_size is not None:
         tcfg.batch_size = args.batch_size
