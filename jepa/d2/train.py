@@ -40,7 +40,9 @@ class TrainConfig:
     min_steps: int = 300          # pilot 22 Dec: n=32 plateaus by ~200-300 steps
     lr_encoder: float = 2e-5      # pretrained ModernBERT
     lr_heads: float = 2e-4        # pooler, neck, projector, predictor (SADL's lr)
-    guard_pool_slots: bool = True  # guard rows per time = B*K (slots as samples) instead of B
+    guard_pool_slots: bool = True
+    contrastive_weight: float = 0.0   # > 0: InfoNCE "pick the real next state from the batch"
+    contrastive_temp: float = 0.1  # guard rows per time = B*K (slots as samples) instead of B
     weight_decay: float = 1e-3    # SADL
     warmup_frac: float = 0.05
     grad_clip: float = 1.0
@@ -92,6 +94,20 @@ def make_optimizer(model: D2Model, cfg: TrainConfig) -> torch.optim.Optimizer:
                              weight_decay=cfg.weight_decay)
 
 
+def info_nce(pred: torch.Tensor, target: torch.Tensor, target_texts: list[str],
+             temp: float = 0.1) -> torch.Tensor:
+    """InfoNCE over the batch: each predicted next state must be closest (cosine over the
+    flattened slots) to its own true next state. Rows whose next-state TEXT is identical are
+    not counted as negatives (they are the same answer)."""
+    a = torch.nn.functional.normalize(pred.reshape(pred.size(0), -1), dim=-1)
+    b = torch.nn.functional.normalize(target.reshape(target.size(0), -1), dim=-1)
+    logits = a @ b.T / temp
+    same = torch.tensor([[x == y for y in target_texts] for x in target_texts], device=pred.device)
+    eye = torch.eye(len(target_texts), dtype=torch.bool, device=pred.device)
+    logits = logits.masked_fill(same & ~eye, float("-inf"))
+    return torch.nn.functional.cross_entropy(logits, torch.arange(len(target_texts), device=pred.device))
+
+
 def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[dict], step: int,
               cfg: TrainConfig, rng: random.Random, device: str,
               decoder: SlotDecoder | None = None, dec_tok=None) -> tuple[torch.Tensor, dict]:
@@ -113,8 +129,11 @@ def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[di
         z_rows = model.projector(h_rows)
         z_next = z_rows[-b:]
         sources = [z_rows[i * b:(i + 1) * b] for i in range(len(long_texts) // b)]
-        pred = sum(((model.predictor(z, act_tok, act_mask, flags).float() - z_next.float())
-                    .square().mean()) for z in sources) / len(sources)
+        preds = [model.predictor(z, act_tok, act_mask, flags).float() for z in sources]
+        pred = sum((p - z_next.float()).square().mean() for p in preds) / len(preds)
+    nce = None
+    if cfg.contrastive_weight > 0:
+        nce = sum(info_nce(p, z_next.float(), nxt, cfg.contrastive_temp) for p in preds) / len(preds)
     # guard input: [B, T*K, d] with T = (obs, view, next obs)
     t = h_rows.size(0) // b
     if cfg.guard_pool_slots:
@@ -129,6 +148,9 @@ def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[di
     g = guard(h_all.float(), z_all.float(), step)
     loss = pred + g["loss"]
     metrics = {"pred_loss": pred.detach(), **g["metrics"]}
+    if nce is not None:
+        loss = loss + cfg.contrastive_weight * nce
+        metrics["nce_loss"] = nce.detach()
     if decoder is not None and cfg.joint_decoder_weight > 0:
         tids, tmask = tokenize(dec_tok, [t + (dec_tok.eos_token or "") for t in nxt],
                                cfg.dec_max_tokens, device)

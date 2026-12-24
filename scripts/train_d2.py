@@ -98,10 +98,18 @@ def write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_te
             a = torch.nn.functional.normalize(z.reshape(z.size(0), -1).float(), dim=-1)
             sims, idx = (a @ b_flat.T).topk(k, dim=-1)
             keep = {kk: v for kk, v in q.items() if kk not in _DROP and not kk.startswith("true_")}
-            f_nn.write(json.dumps({**keep, "budget": budget, "arm": "D2-nn", "candidates": [
+            rec = {**keep, "budget": budget, "arm": "D2-nn", "candidates": [
                 {"action": act, "topk": [{"text": bank_texts[int(i)], "sim": round(float(sv), 4)}
                                          for sv, i in zip(srow, irow)]}
-                for act, srow, irow in zip(acts, sims, idx)]}) + "\n")
+                for act, srow, irow in zip(acts, sims, idx)]}
+            if q.get("goal"):   # latent-native decision: rank actions by closeness to the goal
+                g = encode_next(model, enc_tok, [q["goal"]], tcfg, args.device)
+                g = torch.nn.functional.normalize(g.reshape(1, -1).float(), dim=-1)
+                tsim = (a @ g.T).squeeze(-1).tolist()
+                for c, t in zip(rec["candidates"], tsim):
+                    c["target_sim"] = round(float(t), 4)
+                rec["ranking"] = sorted(range(len(acts)), key=lambda i: -tsim[i])
+            f_nn.write(json.dumps(rec) + "\n")
             f_dec.write(json.dumps({**keep, "budget": budget, "arm": "D2-dec", "actions": acts,
                                     "pred_next": decode(decoder, dec_tok, z, tcfg)}) + "\n")
             n_act += len(acts)
@@ -125,6 +133,8 @@ def main():
     p.add_argument("--slots", type=int, default=8)
     p.add_argument("--batch-size", type=int, default=None, help="transitions per batch (default 32)")
     p.add_argument("--proj-norm", choices=["batch", "layer"], default="layer")
+    p.add_argument("--contrastive-weight", type=float, default=0.0,
+                   help="> 0 adds an InfoNCE term (pick the real next state from the batch)")
     p.add_argument("--lr-encoder", type=float, default=2e-5)
     p.add_argument("--lr-heads", type=float, default=2e-4)
     p.add_argument("--guard-pool-slots", action=argparse.BooleanOptionalAction, default=True,
@@ -190,6 +200,7 @@ def main():
                        sigreg_weight=args.sigreg_weight, dec_noise=args.dec_noise,
                        lr_encoder=args.lr_encoder, lr_heads=args.lr_heads,
                        guard_pool_slots=args.guard_pool_slots,
+                       contrastive_weight=args.contrastive_weight,
                        joint_decoder_weight=args.joint_weight)
     if args.batch_size is not None:
         tcfg.batch_size = args.batch_size

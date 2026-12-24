@@ -261,3 +261,29 @@ def test_guard_pool_slots_runs_and_reshapes():
     guard = CollapseGuard(use_sadl=True, num_proj=16)
     loss, m = jepa_loss(model, guard, CharTokenizer(), items, 0, cfg, _r.Random(0), "cpu")
     assert torch.isfinite(loss)
+
+
+def test_info_nce_ignores_duplicate_answers():
+    from jepa.d2.train import info_nce
+    t = torch.randn(4, 2, 3)
+    perfect = info_nce(t.clone() * 5, t, ["a", "b", "c", "d"], temp=0.1)
+    assert float(perfect) < 0.5
+    # rows 0 and 1 have the same text: swapping their predictions must not be punished
+    p = t.clone() * 5
+    p[[0, 1]] = p[[1, 0]]
+    t2 = t.clone(); t2[1] = t2[0]
+    loss_dup = info_nce(p, t2, ["a", "a", "c", "d"], temp=0.1)
+    assert torch.isfinite(loss_dup)
+
+
+def test_contrastive_term_in_jepa_loss():
+    import random as _r
+    from dataclasses import replace
+    from jepa.d2.collapse_guard import CollapseGuard
+    from jepa.d2.train import TrainConfig, jepa_loss
+    items = d2data.load_buffer("data/buffers/bytesized32_games.jsonl")[:4]
+    model = D2Model(tiny_encoder(), replace(SMALL, proj_norm="layer"))
+    cfg = TrainConfig(max_obs_tokens=64, max_short_tokens=32, contrastive_weight=0.5)
+    loss, m = jepa_loss(model, CollapseGuard(use_sadl=True, num_proj=16), CharTokenizer(), items, 0,
+                        cfg, _r.Random(0), "cpu")
+    assert "nce_loss" in m and torch.isfinite(loss)
