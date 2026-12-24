@@ -31,6 +31,7 @@ class D2Config:
     pred_dropout: float = 0.1
     pool_heads: int = 8
     proj_norm: str = "layer"    # "batch" (SADL's projector) | "layer" (no cross-sample coupling)
+    teacher_dim: int = 0        # > 0: linear head flat Z -> frozen teacher space (NV-Embed, 4096)
 
 
 class SlotPooler(nn.Module):
@@ -110,6 +111,17 @@ class D2Model(nn.Module):
         self.neck = nn.Linear(hidden, self.cfg.dim)
         self.projector = Projector(self.cfg.dim, self.cfg.proj_hidden, self.cfg.proj_norm)
         self.predictor = Predictor(self.cfg, hidden)
+        # Teacher head (D2 v2): maps flat Z [N, K*d] into the frozen NV-Embed space, so the
+        # trainable encoder inherits the 7B embedder's geometry (old D's space) on budget rows.
+        self.teacher_head = (nn.Linear(self.cfg.slots * self.cfg.dim, self.cfg.teacher_dim)
+                             if self.cfg.teacher_dim > 0 else None)
+
+    def to_teacher(self, z: torch.Tensor) -> torch.Tensor:
+        """[N, K, d] -> unit vectors [N, teacher_dim] in the teacher's space."""
+        if self.teacher_head is None:
+            raise RuntimeError("model has no teacher head (teacher_dim = 0)")
+        out = self.teacher_head(z.reshape(z.size(0), -1).float())
+        return torch.nn.functional.normalize(out, dim=-1)
 
     def tokens(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
         return self.encoder(input_ids=input_ids, attention_mask=attention_mask).last_hidden_state

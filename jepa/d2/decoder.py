@@ -65,25 +65,38 @@ class SlotDecoder(nn.Module):
         dtype = self.lm.get_input_embeddings().weight.dtype
         return self.to_prefix(c).view(z.size(0), self.prefix_tokens, self.width).to(dtype)
 
+    def _prompt(self, z: torch.Tensor, noise: bool, ctx_ids: torch.Tensor | None,
+                ctx_mask: torch.Tensor | None):
+        """Soft prefix from z, optionally followed by LEFT-padded context tokens (D2 v2:
+        the text of a retrieved budget next-state). Returns (embeddings, attention mask)."""
+        pre = self.prefix(z, noise=noise)
+        mask = torch.ones(pre.shape[:2], dtype=torch.long, device=pre.device)
+        if ctx_ids is None:
+            return pre, mask
+        ctx = self.lm.get_input_embeddings()(ctx_ids)
+        return torch.cat([pre, ctx], dim=1), torch.cat([mask, ctx_mask.long()], dim=1)
+
     def forward(self, z: torch.Tensor, target_ids: torch.Tensor,
-                target_mask: torch.Tensor) -> torch.Tensor:
+                target_mask: torch.Tensor, ctx_ids: torch.Tensor | None = None,
+                ctx_mask: torch.Tensor | None = None) -> torch.Tensor:
         """Teacher-forced LM loss on the target text (z should be the detached TRUE next state)."""
-        pre = self.prefix(z, noise=self.training)
+        pre, pmask = self._prompt(z, self.training, ctx_ids, ctx_mask)
         emb = self.lm.get_input_embeddings()(target_ids)
         inputs = torch.cat([pre, emb], dim=1)
-        mask = torch.cat([torch.ones(pre.shape[:2], dtype=target_mask.dtype,
-                                     device=target_mask.device), target_mask], dim=1)
+        mask = torch.cat([pmask.to(target_mask.dtype), target_mask], dim=1)
         labels = target_ids.masked_fill(target_mask == 0, -100)
         labels = torch.cat([torch.full(pre.shape[:2], -100, dtype=labels.dtype,
                                        device=labels.device), labels], dim=1)
         return self.lm(inputs_embeds=inputs, attention_mask=mask, labels=labels).loss
 
     @torch.no_grad()
-    def generate(self, z: torch.Tensor, eos_id: int, max_new_tokens: int = 128) -> list[list[int]]:
-        """Greedy decoding from the prefix only. Returns token ids per row (EOS removed)."""
-        pre = self.prefix(z, noise=False)
+    def generate(self, z: torch.Tensor, eos_id: int, max_new_tokens: int = 128,
+                 ctx_ids: torch.Tensor | None = None,
+                 ctx_mask: torch.Tensor | None = None) -> list[list[int]]:
+        """Greedy decoding from the prefix (and context). Returns token ids per row (EOS removed)."""
+        pre, mask = self._prompt(z, False, ctx_ids, ctx_mask)
         n = pre.size(0)
-        out = self.lm(inputs_embeds=pre, use_cache=True)
+        out = self.lm(inputs_embeds=pre, attention_mask=mask, use_cache=True)
         past, logits = out.past_key_values, out.logits[:, -1]
         done = torch.zeros(n, dtype=torch.bool, device=pre.device)
         ids: list[list[int]] = [[] for _ in range(n)]
@@ -98,7 +111,9 @@ class SlotDecoder(nn.Module):
                         ids[i].append(int(nxt[i]))
             if bool(done.all()):
                 break
-            out = self.lm(inputs_embeds=emb(nxt).unsqueeze(1), past_key_values=past, use_cache=True)
+            mask = torch.cat([mask, torch.ones(n, 1, dtype=mask.dtype, device=mask.device)], dim=1)
+            out = self.lm(inputs_embeds=emb(nxt).unsqueeze(1), attention_mask=mask,
+                          past_key_values=past, use_cache=True)
             past, logits = out.past_key_values, out.logits[:, -1]
         return ids
 

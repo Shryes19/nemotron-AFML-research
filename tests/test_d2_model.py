@@ -27,7 +27,8 @@ class CharTokenizer:
                 "attention_mask": torch.tensor([[1] * len(r) + [0] * (width - len(r)) for r in ids])}
 
     def decode(self, ids, skip_special_tokens=True):
-        return bytes(i - 2 for i in ids if i >= 2).decode("utf-8", "replace")
+        # vocab is 260, so an untrained LM can emit 258/259: skip ids outside the byte range
+        return bytes(i - 2 for i in ids if 2 <= i < 258).decode("utf-8", "replace")
 
 
 def tiny_encoder():
@@ -218,7 +219,10 @@ def test_decoder_stage_and_generation():
 def test_decoder_reads_only_vectors():
     import inspect
     params = inspect.signature(SlotDecoder.forward).parameters
-    assert list(params) == ["self", "z", "target_ids", "target_mask"]
+    # D2 v2: the only optional extra input is a retrieved BUDGET next-state text (ctx), picked by
+    # the latent; the decoder still never reads the observation or the action.
+    assert list(params) == ["self", "z", "target_ids", "target_mask", "ctx_ids", "ctx_mask"]
+    assert params["ctx_ids"].default is None and params["ctx_mask"].default is None
 
 
 def test_matched_sigma_values():
@@ -296,3 +300,78 @@ def test_triplet_hard_negative():
     p = t.clone(); p[[0, 1]] = p[[1, 0]]
     assert float(triplet_hard(p, t, ["a", "b", "c", "d"], 0.2)) > 0
     assert float(triplet_hard(p, t, ["a", "a", "a", "a"], 0.2)) == 0.0   # no valid negatives
+
+
+# ---- D2 v2 (24 Dec): teacher distillation, decoder input, retrieval-augmented decoder ----
+
+def _teacher(n, dim=12, seed=0):
+    g = torch.Generator().manual_seed(seed)
+    norm = torch.nn.functional.normalize
+    return {"next": norm(torch.randn(n, dim, generator=g), dim=-1),
+            "obs": norm(torch.randn(n, dim, generator=g), dim=-1)}
+
+
+def test_teacher_loss_trains_head_and_uses_budget_rows_only():
+    from dataclasses import replace
+    items = fake_items(40)
+    teacher = _teacher(len(items))
+    model = D2Model(tiny_encoder(), replace(SMALL, teacher_dim=12))
+    before = model.teacher_head.weight.detach().clone()
+    view = d2data.BudgetView(items, list(range(16)), 16)
+    used = []
+    class Spy(dict):
+        def __getitem__(self, k):
+            t = dict.__getitem__(self, k)
+            class Rows:
+                def __getitem__(_, idx):
+                    used.extend(int(i) for i in idx)
+                    return t[idx]
+            return Rows()
+        def get(self, k, d=None):
+            return self[k] if k in self else d
+    hist = train_jepa(model, CharTokenizer(), view, quick_cfg(teacher_weight=1.0), "cpu",
+                      log=lambda *_: None, teacher=Spy(teacher))
+    assert "teacher_loss" in hist[0]
+    assert not torch.equal(before, model.teacher_head.weight)
+    assert used and set(used) <= set(range(16))
+    out = model.to_teacher(torch.randn(3, SMALL.slots, SMALL.dim))
+    assert out.shape == (3, 12)
+    assert torch.allclose(out.norm(dim=-1), torch.ones(3), atol=1e-5)
+
+
+def test_no_teacher_head_by_default():
+    model = D2Model(tiny_encoder(), SMALL)
+    assert model.teacher_head is None
+    with pytest.raises(RuntimeError):
+        model.to_teacher(torch.randn(2, SMALL.slots, SMALL.dim))
+
+
+def test_nearest_index_excludes_self():
+    from jepa.d2.train import nearest_index
+    z = torch.randn(5, 4, 3)
+    assert nearest_index(z, z).tolist() == list(range(5))
+    assert all(i != j for i, j in enumerate(nearest_index(z, z, exclude_self=True).tolist()))
+
+
+def test_context_tokens_are_left_padded():
+    from jepa.d2.train import context_tokens
+    ids, mask = context_tokens(CharTokenizer(), ["a", "abcdef"], quick_cfg(), "cpu")
+    assert mask[0, -1] == 1 and mask[0, 0] == 0      # short text: padding on the left
+    assert mask[1].all()
+
+
+@pytest.mark.parametrize("dec_input,retrieve", [("pred", False), ("mix", True), ("true", True)])
+def test_decoder_variants_train_and_decode(dec_input, retrieve):
+    tok = CharTokenizer()
+    items = fake_items(40)
+    model = D2Model(tiny_encoder(), SMALL)
+    dec = SlotDecoder(tiny_lm(), cond_dim=SMALL.slots * SMALL.dim)
+    view = d2data.BudgetView(items, list(range(16)), 16)
+    cfg = quick_cfg(dec_input=dec_input, dec_retrieve=retrieve)
+    hist = train_decoder(dec, model, tok, tok, view, cfg, "cpu", 0.0, log=lambda *_: None)
+    assert len(hist) == cfg.dec_steps
+    assert {h["input"] for h in hist} <= {"true", "pred"}
+    z = encode_next(model, tok, [items[i]["obs_next"] for i in range(3)], cfg, "cpu")
+    ctx = [items[i]["obs_next"] for i in range(3)] if retrieve else None
+    out = decode(dec, tok, z, cfg, ctx_texts=ctx)
+    assert len(out) == 3 and all(isinstance(s, str) for s in out)

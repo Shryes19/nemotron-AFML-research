@@ -41,7 +41,8 @@ from jepa.d2 import data as d2data  # noqa: E402
 from jepa.d2.decoder import SlotDecoder, cosine_after_centering, matched_sigma  # noqa: E402
 from jepa.d2.model import D2Config, D2Model  # noqa: E402
 from jepa.d2.train import (TrainConfig, decode, encode_next, measure_c_res,  # noqa: E402
-                           nearest_neighbour, predict_next, train_decoder, train_jepa)
+                           nearest_index, nearest_neighbour, predict_next, train_decoder,
+                           train_jepa)
 from wm.utility.score import normalize, word_f1  # noqa: E402
 
 ENCODER = "answerdotai/ModernBERT-base"
@@ -67,6 +68,48 @@ def load_models(args, cfg: D2Config, device: str):
     return encoder, enc_tok, lm, dec_tok
 
 
+def load_teacher(args, items: list[dict], device: str) -> dict | None:
+    """Cached NV-Embed vectors (old D's encoder) for every buffer row: 'next' = NV-Embed(next obs),
+    'obs' = NV-Embed("Observation: " + obs). Only budget rows are ever indexed in training."""
+    if args.teacher_weight <= 0:
+        return None
+    if args.tiny:   # plumbing check: random unit vectors
+        g = torch.Generator().manual_seed(0)
+        nxt, obs = torch.randn(len(items), 32, generator=g), torch.randn(len(items), 32, generator=g)
+    else:
+        path = args.teacher_cache
+        if path == "auto":
+            from jepa.training.embed_cache import _fingerprint
+            fp = _fingerprint("nvidia/NV-Embed-v2", items, "separate")
+            path = f"outputs/cache/nvidia_NV-Embed-v2_{len(items)}_separate_{fp}.pt"
+        if not Path(path).exists():
+            sys.exit(f"[Error] teacher cache {path} not found (build it with old D's embed_cache)")
+        data = torch.load(path, map_location="cpu")
+        nxt = data["z_next"].float()
+        obs = data["z_ctx"][:, : nxt.size(1)].float()
+        if nxt.size(0) != len(items):
+            sys.exit(f"[Error] teacher cache has {nxt.size(0)} rows, buffer has {len(items)}")
+        print(f"[teacher] {path}: {tuple(nxt.shape)}")
+    norm = torch.nn.functional.normalize
+    return {"next": norm(nxt, dim=-1).to(device), "obs": norm(obs, dim=-1).to(device)}
+
+
+def readouts(model, z_hat, bank, bank_texts, teacher_bank) -> dict:
+    """Text read-outs that need no decoder: z-space lookup (old D's rule), teacher-space lookup
+    (teacher head vs NV-Embed of the budget next-states) and the sum of both similarities."""
+    out = {"nearest": [bank_texts[int(i)] for i in nearest_index(z_hat, bank)]}
+    if teacher_bank is not None:
+        with torch.no_grad():
+            t_hat = model.to_teacher(z_hat)
+        norm = torch.nn.functional.normalize
+        s_t = t_hat @ teacher_bank.T
+        s_z = (norm(z_hat.reshape(z_hat.size(0), -1).float(), dim=-1)
+               @ norm(bank.reshape(bank.size(0), -1).float(), dim=-1).T)
+        out["nearest_teacher"] = [bank_texts[int(i)] for i in s_t.argmax(-1)]
+        out["nearest_combo"] = [bank_texts[int(i)] for i in (s_t + s_z).argmax(-1)]
+    return out
+
+
 def fidelity(preds: list[str], gold: list[str]) -> dict:
     em = sum(normalize(p) == normalize(g) for p, g in zip(preds, gold)) / max(1, len(gold))
     f1 = sum(word_f1(p, g) for p, g in zip(preds, gold)) / max(1, len(gold))
@@ -78,7 +121,8 @@ _DROP = ("obs", "actions", "gold_action", "gold_index", "gold_next", "action_pre
 
 
 @torch.no_grad()
-def write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_texts, budget, bdir):
+def write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_texts, budget, bdir,
+                     teacher_bank=None):
     """Predict every candidate action's next state for the decision-utility scorer.
 
     Only this budget's own next-state texts can be returned by the nearest-neighbour read-out
@@ -90,6 +134,7 @@ def write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_te
     b_flat = torch.nn.functional.normalize(bank.reshape(bank.size(0), -1).float(), dim=-1)
     k = min(args.k, len(bank_texts))
     n_act = 0
+    f_t = open(bdir / "candidates_teacher.jsonl", "w", encoding="utf-8") if teacher_bank is not None else None
     with open(bdir / "candidates_nn.jsonl", "w", encoding="utf-8") as f_nn, \
             open(bdir / "candidates_dec.jsonl", "w", encoding="utf-8") as f_dec:
         for q in queries:
@@ -98,10 +143,11 @@ def write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_te
             a = torch.nn.functional.normalize(z.reshape(z.size(0), -1).float(), dim=-1)
             sims, idx = (a @ b_flat.T).topk(k, dim=-1)
             keep = {kk: v for kk, v in q.items() if kk not in _DROP and not kk.startswith("true_")}
-            rec = {**keep, "budget": budget, "arm": "D2-nn", "candidates": [
-                {"action": act, "topk": [{"text": bank_texts[int(i)], "sim": round(float(sv), 4)}
-                                         for sv, i in zip(srow, irow)]}
-                for act, srow, irow in zip(acts, sims, idx)]}
+            def topk_rows(s, ix):
+                return [{"action": act, "topk": [{"text": bank_texts[int(i)], "sim": round(float(sv), 4)}
+                                                 for sv, i in zip(srow, irow)]}
+                        for act, srow, irow in zip(acts, s, ix)]
+            rec = {**keep, "budget": budget, "arm": "D2-nn", "candidates": topk_rows(sims, idx)}
             if q.get("goal"):   # latent-native decision: rank actions by closeness to the goal
                 g = encode_next(model, enc_tok, [q["goal"]], tcfg, args.device)
                 g = torch.nn.functional.normalize(g.reshape(1, -1).float(), dim=-1)
@@ -110,9 +156,17 @@ def write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_te
                     c["target_sim"] = round(float(t), 4)
                 rec["ranking"] = sorted(range(len(acts)), key=lambda i: -tsim[i])
             f_nn.write(json.dumps(rec) + "\n")
+            if f_t is not None:
+                with torch.no_grad():
+                    ts, ti = (model.to_teacher(z) @ teacher_bank.T).topk(k, dim=-1)
+                f_t.write(json.dumps({**keep, "budget": budget, "arm": "D2-teacher",
+                                      "candidates": topk_rows(ts, ti)}) + "\n")
+            ctx = [bank_texts[int(i)] for i in idx[:, 0]] if tcfg.dec_retrieve else None
             f_dec.write(json.dumps({**keep, "budget": budget, "arm": "D2-dec", "actions": acts,
-                                    "pred_next": decode(decoder, dec_tok, z, tcfg)}) + "\n")
+                                    "pred_next": decode(decoder, dec_tok, z, tcfg, ctx_texts=ctx)}) + "\n")
             n_act += len(acts)
+    if f_t is not None:
+        f_t.close()
     print(f"[candidates] {len(queries)} states, {n_act} actions -> {bdir}/candidates_*.jsonl")
 
 
@@ -165,6 +219,16 @@ def main():
     p.add_argument("--all-spare", action="store_true",
                    help="DATA-CEILING diagnostic, outside the fair comparison: train on every row "
                         "that is not held out and not a tuning row (ignores --budgets)")
+    # D2 v2 (24 Dec)
+    p.add_argument("--teacher-weight", type=float, default=0.0,
+                   help="> 0: distil cached NV-Embed vectors (old D's encoder) into Z via a linear head")
+    p.add_argument("--teacher-cache", default="auto",
+                   help="old D's embed cache (separate mode) for --buffer; 'auto' finds it by fingerprint")
+    p.add_argument("--no-teacher-obs", action="store_true", help="teacher loss on next obs only")
+    p.add_argument("--dec-input", choices=["true", "pred", "mix"], default="true",
+                   help="slots the decoder is trained on (test time always reads predicted slots)")
+    p.add_argument("--dec-retrieve", action="store_true",
+                   help="decoder also reads the nearest budget next-state text and learns to edit it")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = p.parse_args()
 
@@ -195,15 +259,19 @@ def main():
     if not heldout or not tune:
         sys.exit("[Error] need held-out rows and tuning rows")
 
+    teacher = load_teacher(args, items, args.device)
+    t_dim = teacher["next"].size(1) if teacher is not None else 0
     mcfg = D2Config(pred_depth=args.pred_depth, proj_norm=args.proj_norm, dim=args.dim,
-                    slots=args.slots)
+                    slots=args.slots, teacher_dim=t_dim)
     tcfg = TrainConfig(seed=args.seed, use_sadl=not args.no_sadl, use_views=not args.no_views,
                        sigreg_weight=args.sigreg_weight, dec_noise=args.dec_noise,
                        lr_encoder=args.lr_encoder, lr_heads=args.lr_heads,
                        guard_pool_slots=args.guard_pool_slots,
                        contrastive_weight=args.contrastive_weight,
                        contrastive_kind=args.contrastive_kind,
-                       joint_decoder_weight=args.joint_weight)
+                       joint_decoder_weight=args.joint_weight,
+                       teacher_weight=args.teacher_weight, teacher_obs=not args.no_teacher_obs,
+                       dec_input=args.dec_input, dec_retrieve=args.dec_retrieve)
     if args.batch_size is not None:
         tcfg.batch_size = args.batch_size
     if args.epochs is not None:
@@ -214,7 +282,7 @@ def main():
         tcfg.dec_steps = args.dec_steps
     if args.tiny:
         mcfg = D2Config(slots=4, dim=16, proj_hidden=64, pred_width=32, pred_depth=2,
-                        pred_heads=2, pool_heads=2, proj_norm=args.proj_norm)
+                        pred_heads=2, pool_heads=2, proj_norm=args.proj_norm, teacher_dim=t_dim)
         tcfg.batch_size, tcfg.max_obs_tokens, tcfg.max_short_tokens = 16, 256, 48
         tcfg.dec_batch_size, tcfg.dec_max_tokens = 8, 24
         heldout, tune = heldout[:16], tune[:16]
@@ -241,6 +309,8 @@ def main():
         if args.device.startswith("cuda"):
             torch.cuda.reset_peak_memory_stats()
         bank_texts = [view.get(r)["obs_next"] for r in view.rows]
+        teacher_bank = (teacher["next"][torch.as_tensor(view.rows, device=args.device)]
+                        if teacher is not None else None)
         eval_fn = None
         if args.pilot:
             def eval_fn(m, view=view, bank_texts=bank_texts):
@@ -249,7 +319,10 @@ def main():
                                   tcfg, args.device)
                 zt = encode_next(m, enc_tok, gold_t, tcfg, args.device)
                 bank_z = encode_next(m, enc_tok, bank_texts, tcfg, args.device)
-                fid = fidelity(nearest_neighbour(zh, bank_z, bank_texts), gold_t)
+                ro = readouts(m, zh, bank_z, bank_texts, teacher_bank)
+                fid = fidelity(ro["nearest"], gold_t)
+                extra = {f"{k}_exact": fidelity(v, gold_t)["exact"] for k, v in ro.items()
+                         if k != "nearest"}
                 from jepa.d2.collapse_guard import centered_energy_fraction
                 # same score on 200 TRAINING rows, in eval mode: a big gap to the tuning rows
                 # means overfitting or a train/eval mismatch (e.g. BatchNorm statistics)
@@ -260,11 +333,12 @@ def main():
                 zt_tr = encode_next(m, enc_tok, [t["obs_next"] for t in tr], tcfg, args.device)
                 return {"c_res": round(cosine_after_centering(zh, zt), 4),
                         "c_res_train": round(cosine_after_centering(zh_tr, zt_tr), 4),
-                        "nn_exact": fid["exact"], "nn_f1": fid["word_f1"],
+                        "nn_exact": fid["exact"], "nn_f1": fid["word_f1"], **extra,
                         "f_Z_tune": round(float(centered_energy_fraction(zt)), 4)}
         hist = train_jepa(model, enc_tok, view, tcfg, args.device,
                           decoder=decoder if tcfg.joint_decoder_weight > 0 else None,
-                          dec_tok=dec_tok, eval_fn=eval_fn, eval_every=args.eval_every)
+                          dec_tok=dec_tok, eval_fn=eval_fn, eval_every=args.eval_every,
+                          teacher=teacher)
         peak = (round(torch.cuda.max_memory_allocated() / 2**20) if args.device.startswith("cuda")
                 else None)
         print(f"JEPA stage: {len(hist)} steps in {hist[-1]['seconds']} s, peak GPU memory {peak} MiB")
@@ -289,16 +363,30 @@ def main():
                              [t["action"] for t in heldout], tcfg, args.device)
         z_true = encode_next(model, enc_tok, gold, tcfg, args.device)
         bank = encode_next(model, enc_tok, bank_texts, tcfg, args.device)
-        preds_dec = decode(decoder, dec_tok, z_hat, tcfg)
-        preds_nn = nearest_neighbour(z_hat, bank, bank_texts)
-        preds_ceiling = decode(decoder, dec_tok, z_true, tcfg)
+        ro = readouts(model, z_hat, bank, bank_texts, teacher_bank)
+        preds_nn = ro["nearest"]
+        preds_dec = decode(decoder, dec_tok, z_hat, tcfg,
+                           ctx_texts=preds_nn if tcfg.dec_retrieve else None)
+        preds_ceiling = decode(decoder, dec_tok, z_true, tcfg,
+                               ctx_texts=(nearest_neighbour(z_true, bank, bank_texts)
+                                          if tcfg.dec_retrieve else None))
         reach = sum(normalize(g) in {normalize(x) for x in bank_texts} for g in gold) / len(gold)
+        # the same read-outs on the TUNING rows: choose a read-out there, never on held-out rows
+        tune_gold = [t["obs_next"] for t in tune]
+        zh_tune = predict_next(model, enc_tok, [t["obs"] for t in tune], [t["action"] for t in tune],
+                               tcfg, args.device)
+        ro_tune = readouts(model, zh_tune, bank, bank_texts, teacher_bank)
+        tune_fid = {k: fidelity(v, tune_gold) for k, v in ro_tune.items()}
+        tune_fid["decoder"] = fidelity(decode(decoder, dec_tok, zh_tune, tcfg,
+                                              ctx_texts=ro_tune["nearest"] if tcfg.dec_retrieve else None),
+                                       tune_gold)
         final = {k: v for k, v in hist[-1].items() if k != "step"}
+        fid = {"decoder": fidelity(preds_dec, gold), "true_vector_decoder": fidelity(preds_ceiling, gold),
+               "reach": round(reach, 4)}
+        fid.update({k: fidelity(v, gold) for k, v in ro.items()})
         res = {"steps": len(hist), "peak_mib": peak, "jepa_seconds": hist[-1]["seconds"], "final": final, "c_res": round(c_res, 4), "sigma": round(sigma, 4),
                "decoder_final_loss": dec_hist[-1]["loss"],
-               "fidelity": {"decoder": fidelity(preds_dec, gold), "nearest": fidelity(preds_nn, gold),
-                            "true_vector_decoder": fidelity(preds_ceiling, gold),
-                            "reach": round(reach, 4)},
+               "fidelity": fid, "tune_fidelity": tune_fid,
                "seconds": round(time.time() - t0, 1)}
         res["dec_steps"] = tcfg.dec_steps
         results["budgets"][b] = res
@@ -307,11 +395,13 @@ def main():
         bdir.mkdir(exist_ok=True)
         (bdir / "history.json").write_text(json.dumps({"jepa": hist, "decoder": dec_hist}))
         with open(bdir / "heldout_predictions.jsonl", "w", encoding="utf-8") as f:
-            for t, pd, pn, pc in zip(heldout, preds_dec, preds_nn, preds_ceiling):
-                f.write(json.dumps({"obs_next": t["obs_next"], "decoder": pd, "nearest": pn,
+            for j, (t, pd, pc) in enumerate(zip(heldout, preds_dec, preds_ceiling)):
+                f.write(json.dumps({"obs_next": t["obs_next"], "decoder": pd,
+                                    **{k: v[j] for k, v in ro.items()},
                                     "true_vector_decoder": pc}) + "\n")
         if args.queries:
-            write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_texts, b, bdir)
+            write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_texts, b, bdir,
+                             teacher_bank=teacher_bank)
         if not args.tiny and not args.no_checkpoint:
             torch.save({"model": model.state_dict(), "decoder": decoder.state_dict(),
                         "train_rows": view.rows, "budget": b, "config": results["model"],
