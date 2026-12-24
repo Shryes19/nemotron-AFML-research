@@ -37,7 +37,7 @@ import torch  # noqa: E402
 from jepa.compute import track  # noqa: E402
 from sft.data import (check_rows, fidelity, holdout_games_split, load_rows,  # noqa: E402
                       pick_prediction_fields, read_jsonl)
-from sft.model import (generate, load_lora_model, load_tokenizer, n_trainable,  # noqa: E402
+from sft.model import (embed_stats, generate, load_lora_model, load_tokenizer, n_trainable,  # noqa: E402
                        pred_token_id, steps_for, tokenize_example, tokenize_prompt, train_lora)
 
 # Which files belong to each environment (same buffers and branched states as arm D).
@@ -255,6 +255,9 @@ def run_pilot(args, cfg, items, model_name, seed, examples_for, prompts_for, max
     if args.limit:
         val = val[: args.limit]
     vprompts = prompts_for(val)
+    vex = examples_for(val_idx[:len(val)])        # same held-out rows, for the collapse check
+    if "_pred_token_id" not in cfg:               # arm F gets the same check, same [PRED] token
+        cfg = dict(cfg, _pred_token_id=pred_token_id(tok, cfg.get("jepa_pred_token", "<|fim_middle|>")))
     truths = [r["obs_next"] for r in val]
     budgets = sorted(args.budgets or [32, 1024])
     marks = [s for s in (10, 20, 40, 80, 160, 320, 480, 640, 960) if s <= args.pilot_steps]
@@ -278,7 +281,9 @@ def run_pilot(args, cfg, items, model_name, seed, examples_for, prompts_for, max
         def score(step):
             preds = generate(model, tok, vprompts, max_new, gen_bs, args.device)
             r = fidelity(preds, truths)
-            print(f"    [score] n={b} step {step:>4}: exact {r['exact']:.3f}  F1 {r['f1']:.3f}")
+            r["embed"] = embed_stats(model, vex, cfg, args.device)
+            print(f"    [score] n={b} step {step:>4}: exact {r['exact']:.3f}  F1 {r['f1']:.3f}  "
+                  f"embed {r['embed']}")
             return r
 
         print(f"\n[Pilot n={b}] ({b / int(cfg.get('batch_size', 16)):.0f} steps per epoch)")

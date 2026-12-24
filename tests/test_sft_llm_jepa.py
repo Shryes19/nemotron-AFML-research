@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 pytest.importorskip("peft")
 from transformers import LlamaConfig, LlamaForCausalLM  # noqa: E402
 
-from sft.model import _microbatch_loss, train_lora  # noqa: E402
+from sft.model import _microbatch_loss, embed_stats, train_lora  # noqa: E402
 
 
 def tiny_lm():
@@ -70,3 +70,13 @@ def test_train_loop_logs_jepa():
                                         "jepa_k": 1, "_pred_token_id": 63, "lr": 1e-3},
                       "cpu", log_every=100)
     assert len(hist["jepa"]) == 3 and len(hist["loss"]) == 3
+
+
+@pytest.mark.parametrize("k", [0, 1])
+def test_embed_stats_collapse_check(k):
+    m = tiny_lm()
+    exs = CHUNK + [ex([9, 3, 5], [20, 21, 2]), ex([4, 4, 1, 7], [30, 2])]
+    r = embed_stats(m, exs, {"jepa_k": k, "_pred_token_id": 63}, "cpu", mb=3)
+    assert 1.0 <= r["erank_target"] <= len(exs) and 1.0 <= r["erank_pred"] <= len(exs)
+    assert -1.0 <= r["target_pair_cos"] <= 1.0 and -1.0 <= r["pred_target_cos"] <= 1.0
+    assert m.training   # restored

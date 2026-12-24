@@ -16,7 +16,9 @@ run() {  # name extra-args...
         --budgets 256 1024 --pilot-steps 320 --out "outputs/d3/pilot_${ENV}_${name}" "$@" \
         > "outputs/d3/pilot_${ENV}_${name}.log" 2>&1
 }
-run F
+# F runs 960 steps: its scores at 320 match D3 step for step, and at 640-960 roughly
+# match D3's compute (a D3 step costs about 2-3 F steps), so a D3 gain can't be just extra compute.
+run F --pilot-steps 960
 for k in 1 0; do
     for lam in 1 0.5 2; do
         run "l${lam}_k${k}" --jepa-lambda "$lam" --jepa-k "$k"

@@ -6,6 +6,7 @@ The model side of the SFT arm (F): Qwen2.5-1.5B-Instruct + LoRA.
     tokenize_example()   prompt ids + answer ids (loss only on the answer)
     load_lora_model()    base model in bf16 + a fresh LoRA adapter
     train_lora()         short supervised run, next-token loss on the answer tokens
+    embed_stats()        collapse check of the LLM-JEPA embeddings (pilot)
     generate()           batched greedy answers
 
 LLM-JEPA option (arm D3, off by default so arm F is unchanged)
@@ -172,6 +173,41 @@ def jepa_term(model, chunk: List[Dict], cfg: Dict, device: str,
         pred = _last_hidden(model, prompts, device)
     target = _last_hidden(model, [e["view_b"] for e in chunk], device)
     return (1 - torch.nn.functional.cosine_similarity(pred, target, dim=-1)).mean()
+
+
+@torch.no_grad()
+def embed_stats(model, examples: List[Dict], cfg: Dict, device: str, mb: int = 8) -> Dict:
+    """Collapse check for LLM-JEPA embeddings (D3 limitation list A1/B4), also run for arm F.
+    Embeds view B (next observation) and Pred(view A) for each example, then reports
+    effective rank (exp entropy of normalised singular values; 1 = collapsed), the mean
+    pairwise cosine between different next observations (near 1 = collapsed) and the mean
+    cosine between prediction and target (what the JEPA loss pulls up)."""
+    k = int(cfg.get("jepa_k", 1))
+    was = model.training
+    model.eval()
+    preds, tgts = [], []
+    for i in range(0, len(examples), mb):
+        chunk = examples[i:i + mb]
+        pa = [e["input_ids"][:len(e["input_ids"]) - len(e["view_b"])] for e in chunk]
+        if k > 0:
+            pa = [x + [int(cfg["_pred_token_id"])] * k for x in pa]
+        preds.append(_last_hidden(model, pa, device).cpu())
+        tgts.append(_last_hidden(model, [e["view_b"] for e in chunk], device).cpu())
+    if was:
+        model.train()
+    P, T = torch.cat(preds), torch.cat(tgts)
+
+    def erank(X):
+        s = torch.linalg.svdvals(X - X.mean(0, keepdim=True))
+        p = s / s.sum().clamp(min=1e-12)
+        return float(torch.exp(-(p * torch.log(p.clamp(min=1e-12))).sum()))
+
+    Tn = torch.nn.functional.normalize(T, dim=-1)
+    n = len(Tn)
+    off = (Tn @ Tn.T).sum() - n
+    return {"erank_target": round(erank(T), 2), "erank_pred": round(erank(P), 2),
+            "target_pair_cos": round(float(off / max(1, n * (n - 1))), 4),
+            "pred_target_cos": round(float(torch.nn.functional.cosine_similarity(P, T).mean()), 4)}
 
 
 def _microbatch_loss(model, chunk: List[Dict], n_tok: int, device: str,
