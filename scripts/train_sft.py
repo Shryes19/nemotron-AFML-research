@@ -110,6 +110,8 @@ def main():
                    help="cos = paper (1 - cosine); infonce = D3 v2 contrastive (stops collapse)")
     p.add_argument("--jepa-layer", type=int, default=None,
                    help="hidden layer for the JEPA vectors (-1 = last, paper; D3 v3 tries -14)")
+    p.add_argument("--jepa-views", choices=["bare", "chat"], default=None,
+                   help="chat = the authors' view format (D3 v4); bare = our first format (v1-v3)")
     p.add_argument("--jepa-tau", type=float, default=None, help="InfoNCE temperature (default 0.1)")
     args = p.parse_args()
 
@@ -127,6 +129,8 @@ def main():
         cfg["jepa_loss"] = args.jepa_loss
     if args.jepa_tau is not None:
         cfg["jepa_tau"] = args.jepa_tau
+    if args.jepa_views is not None:
+        cfg["jepa_views"] = args.jepa_views
     if args.jepa_layer is not None:
         cfg["jepa_layer"] = args.jepa_layer
     arm = "D3" if float(cfg.get("jepa_lambda", 0) or 0) > 0 else "F"
@@ -149,7 +153,8 @@ def main():
           f"device={args.device}")
 
     def examples_for(idx):
-        ex = [tokenize_example(tok, items[i]["obs"], items[i]["action"], items[i]["obs_next"], max_len)
+        ex = [tokenize_example(tok, items[i]["obs"], items[i]["action"], items[i]["obs_next"], max_len,
+                               views=cfg.get("jepa_views", "bare"))
               for i in idx]
         cut = sum(e["cut"] for e in ex)
         if cut:
@@ -282,7 +287,7 @@ def run_pilot(args, cfg, items, model_name, seed, examples_for, prompts_for, max
     out_dir.mkdir(parents=True, exist_ok=True)
     result = {"arm": arm, "jepa_lambda": cfg.get("jepa_lambda", 0), "jepa_k": cfg.get("jepa_k"),
               "jepa_loss": cfg.get("jepa_loss", "cos"), "jepa_tau": cfg.get("jepa_tau"),
-              "jepa_layer": cfg.get("jepa_layer", -1),
+              "jepa_layer": cfg.get("jepa_layer", -1), "jepa_views": cfg.get("jepa_views", "bare"),
               "held_out_games": held, "n_val": len(val), "budgets": {}}
 
     for b in budgets:

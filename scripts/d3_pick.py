@@ -57,6 +57,7 @@ def main():
             continue
         table.append({"name": name, "lambda": float(r["jepa_lambda"]), "k": int(r["jepa_k"]),
                       "loss": r.get("jepa_loss", "cos"), "layer": int(r.get("jepa_layer", -1)),
+                      "views": r.get("jepa_views", "bare"),
                       "exact_at_full_steps": s, "collapsed": collapsed(r, step)})
     ok = [t for t in table if not t["collapsed"]]
     if not ok:
@@ -64,7 +65,7 @@ def main():
     best = sorted(ok, key=lambda t: (-round(t["exact_at_full_steps"], 4), t["lambda"], t["k"]))[0]
     out = {"rule": "mean exact over n=256 (step 80) and 1024 (step 320), held-out training games; no collapse",
            "chosen": {"jepa_lambda": best["lambda"], "jepa_k": best["k"], "jepa_loss": best["loss"],
-                      "jepa_layer": best["layer"]},
+                      "jepa_layer": best["layer"], "jepa_views": best["views"]},
            "d3_runs": table, "F": f,
            "widen_grid_hint": best["lambda"] == max(t["lambda"] for t in table)}
     (root / "chosen.json").write_text(json.dumps(out, indent=2))

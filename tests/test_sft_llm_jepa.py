@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 pytest.importorskip("peft")
 from transformers import LlamaConfig, LlamaForCausalLM  # noqa: E402
 
-from sft.model import _microbatch_loss, embed_stats, train_lora  # noqa: E402
+from sft.model import (_microbatch_loss, embed_stats, jepa_views, tokenize_example,  # noqa: E402
+                       train_lora)
 
 
 def tiny_lm():
@@ -109,3 +110,53 @@ def test_middle_layer_option():
     assert torch.isfinite(jl)
     r = embed_stats(m, CHUNK, cfg, "cpu")
     assert r["erank_target"] >= 1.0
+
+
+class ChatTok:
+    """Qwen-like template on integer 'words': 60 = turn start, 2 = end of turn, 61 = newline."""
+    eos_token_id = 2
+
+    def apply_chat_template(self, msgs, add_generation_prompt=False, tokenize=True):
+        ids = []
+        for m in msgs:
+            ids += [60] + self(m["content"])["input_ids"] + [2, 61]
+        return ids + ([60] if add_generation_prompt else [])
+
+    def __call__(self, text, add_special_tokens=False):
+        return {"input_ids": [5 + sum(map(ord, w)) % 50 for w in text.split()]}
+
+
+@pytest.mark.parametrize("k", [0, 2])
+def test_chat_views_follow_authors_format(k):
+    tok = ChatTok()
+    e = tokenize_example(tok, "you see a door", "open door", "the door opens", 128, views="chat")
+    a, b = jepa_views(e, {"jepa_views": "chat", "jepa_k": k, "_pred_token_id": 63})
+    assert a[-1] == b[-1] == 2 and a.count(63) == k          # both read at end of turn
+    assert a[-1 - k:-1] == [63] * k                          # [PRED] just before it
+    assert b == [60] + tok("the door opens")["input_ids"] + [2]
+    bare = tokenize_example(tok, "you see a door", "open door", "the door opens", 128)
+    assert all(e[x] == bare[x] for x in bare)                # arm F's inputs are unchanged
+
+
+@pytest.mark.parametrize("k", [0, 1])
+def test_chat_views_train_and_stats(k):
+    m, tok = tiny_lm(), ChatTok()
+    exs = [tokenize_example(tok, f"room {i}", "go", f"you are in {i}", 128, views="chat")
+           for i in "abcd"]
+    cfg = {"jepa_lambda": 1.0, "jepa_k": k, "_pred_token_id": 63, "jepa_views": "chat",
+           "batch_size": 4, "micro_batch": 2, "lr": 1e-3}
+    assert len(train_lora(m, exs, 2, cfg, "cpu")["jepa"]) == 2
+    assert embed_stats(m, exs, cfg, "cpu")["erank_target"] >= 1.0
+
+
+def test_chat_view_gradient_reaches_both_views():
+    """No stop-gradient, as in the authors' code: the loss moves with the target view too."""
+    from sft.model import jepa_term
+    m, tok = tiny_lm(), ChatTok()
+    e = tokenize_example(tok, "room a", "go", "you are in b", 128, views="chat")
+    cfg = {"jepa_k": 1, "_pred_token_id": 63, "jepa_views": "chat"}
+    seen = []
+    emb = m.get_base_model().model.embed_tokens
+    emb.register_forward_hook(lambda _m, _i, o: (o.requires_grad_(), o.retain_grad(), seen.append(o))[-1])
+    jepa_term(m, [e], cfg, "cpu").backward()
+    assert len(seen) == 2 and all(o.grad is not None and o.grad.abs().sum() > 0 for o in seen)

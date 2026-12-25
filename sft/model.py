@@ -84,10 +84,41 @@ def fit_length(p: List[int], a: List[int], max_len: int, keep_head: int = 64,
     return p, a, cut
 
 
-def tokenize_example(tok, obs: str, action: str, target: str, max_len: int):
+def _one_turn(tok, message: Dict, max_len: int) -> List[int]:
+    """One message through the chat template on its own, ending at its end-of-turn token."""
+    ids = tok.apply_chat_template([message], add_generation_prompt=False, tokenize=True)
+    if isinstance(ids, dict):
+        ids = ids["input_ids"]
+    ids = list(ids)
+    end = len(ids) - 1 - ids[::-1].index(tok.eos_token_id)     # drops Qwen's trailing newline
+    return fit_length(ids[: end + 1], [], max_len)[0]
+
+
+def chat_views(tok, obs: str, action: str, target: str, max_len: int) -> Dict[str, List[int]]:
+    """The two JEPA views as the LLM-JEPA authors build them (github.com/rbalestr-lab/llm-jepa,
+    finetune.py): the user message alone and the assistant message alone, each through the chat
+    template, both read at the end-of-turn token. [PRED] tokens go just before view A's."""
+    return {"jview_a": _one_turn(tok, messages(obs, action)[-1], max_len),
+            "jview_b": _one_turn(tok, {"role": "assistant", "content": target.strip()}, max_len)}
+
+
+def tokenize_example(tok, obs: str, action: str, target: str, max_len: int, views: str = "bare"):
     p, a, cut = fit_length(prompt_ids(tok, obs, action), answer_ids(tok, target), max_len)
     # view_b: the next observation on its own, for the optional LLM-JEPA loss (arm D3)
-    return {"input_ids": p + a, "labels": [-100] * len(p) + a, "cut": cut, "view_b": a}
+    ex = {"input_ids": p + a, "labels": [-100] * len(p) + a, "cut": cut, "view_b": a}
+    if views == "chat":
+        ex.update(chat_views(tok, obs, action, target, max_len))
+    return ex
+
+
+def jepa_views(e: Dict, cfg: Dict) -> Tuple[List[int], List[int]]:
+    """Token ids of (view A with its [PRED] tokens, view B). cfg["jepa_views"]: "chat" = the
+    authors' format; "bare" = our first format (full prompt + [PRED], bare answer tokens)."""
+    k = int(cfg.get("jepa_k", 1))
+    preds = [int(cfg["_pred_token_id"])] * k if k else []
+    if cfg.get("jepa_views", "bare") == "chat":
+        return e["jview_a"][:-1] + preds + e["jview_a"][-1:], e["jview_b"]
+    return e["input_ids"][:len(e["input_ids"]) - len(e["view_b"])] + preds, e["view_b"]
 
 
 def pred_token_id(tok, name: str = "<|fim_middle|>") -> int:
@@ -167,15 +198,12 @@ def _last_hidden(model, seqs: List[List[int]], device: str, layer: int = -1) -> 
 def jepa_term(model, chunk: List[Dict], cfg: Dict, device: str,
               prompt_hidden: Optional[torch.Tensor] = None) -> torch.Tensor:
     """Mean (1 - cosine) between Pred(Enc(view A)) and Enc(view B) over the chunk."""
-    k = int(cfg.get("jepa_k", 1))
     layer = int(cfg.get("jepa_layer", -1))
-    if k == 0 and prompt_hidden is not None:
-        pred = prompt_hidden
-    else:
-        pid = int(cfg["_pred_token_id"])
-        prompts = [e["input_ids"][:len(e["input_ids"]) - len(e["view_b"])] + [pid] * k for e in chunk]
-        pred = _last_hidden(model, prompts, device, layer)
-    target = _last_hidden(model, [e["view_b"] for e in chunk], device, layer)
+    views = [jepa_views(e, cfg) for e in chunk]
+    pred = prompt_hidden
+    if pred is None:
+        pred = _last_hidden(model, [a for a, _ in views], device, layer)
+    target = _last_hidden(model, [b for _, b in views], device, layer)
     if cfg.get("jepa_loss", "cos") == "cos":
         return (1 - torch.nn.functional.cosine_similarity(pred, target, dim=-1)).mean()
     return _infonce(pred, target, chunk, cfg)
@@ -218,18 +246,15 @@ def embed_stats(model, examples: List[Dict], cfg: Dict, device: str, mb: int = 8
     effective rank (exp entropy of normalised singular values; 1 = collapsed), the mean
     pairwise cosine between different next observations (near 1 = collapsed) and the mean
     cosine between prediction and target (what the JEPA loss pulls up)."""
-    k = int(cfg.get("jepa_k", 1))
     layer = int(cfg.get("jepa_layer", -1))
     was = model.training
     model.eval()
     preds, tgts = [], []
     for i in range(0, len(examples), mb):
         chunk = examples[i:i + mb]
-        pa = [e["input_ids"][:len(e["input_ids"]) - len(e["view_b"])] for e in chunk]
-        if k > 0:
-            pa = [x + [int(cfg["_pred_token_id"])] * k for x in pa]
-        preds.append(_last_hidden(model, pa, device, layer).cpu())
-        tgts.append(_last_hidden(model, [e["view_b"] for e in chunk], device, layer).cpu())
+        views = [jepa_views(e, cfg) for e in chunk]
+        preds.append(_last_hidden(model, [a for a, _ in views], device, layer).cpu())
+        tgts.append(_last_hidden(model, [b for _, b in views], device, layer).cpu())
     if was:
         model.train()
     P, T = torch.cat(preds), torch.cat(tgts)
@@ -265,7 +290,7 @@ def _microbatch_loss(model, chunk: List[Dict], n_tok: int, device: str,
     pos = (mask.cumsum(-1) - 1).clamp(min=0)
     keep = min(ans + 1, width)
     lam = float((cfg or {}).get("jepa_lambda", 0.0))
-    want_h = lam > 0 and int(cfg.get("jepa_k", 1)) == 0
+    want_h = lam > 0 and int(cfg.get("jepa_k", 1)) == 0 and cfg.get("jepa_views", "bare") == "bare"
     kw = {"output_hidden_states": True} if want_h else {}
     try:
         out = model(input_ids=ids, attention_mask=mask, position_ids=pos, logits_to_keep=keep, **kw)
