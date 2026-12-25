@@ -151,28 +151,31 @@ def _pad(seqs: List[List[int]], value: int) -> torch.Tensor:
     return torch.tensor([s + [value] * (width - len(s)) for s in seqs])
 
 
-def _last_hidden(model, seqs: List[List[int]], device: str) -> torch.Tensor:
-    """Last-layer hidden state of each sequence's last token (left padding)."""
+def _last_hidden(model, seqs: List[List[int]], device: str, layer: int = -1) -> torch.Tensor:
+    """Hidden state of each sequence's last token (left padding) at `layer` (-1 = last layer,
+    the paper's choice; D3 v3 tries a middle layer so the JEPA loss does not fight the
+    last layer's job of predicting words)."""
     width = max(len(x) for x in seqs)
     ids = torch.tensor([[0] * (width - len(x)) + x for x in seqs], device=device)
     mask = torch.tensor([[0] * (width - len(x)) + [1] * len(x) for x in seqs], device=device)
     pos = (mask.cumsum(-1) - 1).clamp(min=0)
     out = model(input_ids=ids, attention_mask=mask, position_ids=pos, output_hidden_states=True,
                 logits_to_keep=1)
-    return out.hidden_states[-1][:, -1].float()
+    return out.hidden_states[layer][:, -1].float()
 
 
 def jepa_term(model, chunk: List[Dict], cfg: Dict, device: str,
               prompt_hidden: Optional[torch.Tensor] = None) -> torch.Tensor:
     """Mean (1 - cosine) between Pred(Enc(view A)) and Enc(view B) over the chunk."""
     k = int(cfg.get("jepa_k", 1))
+    layer = int(cfg.get("jepa_layer", -1))
     if k == 0 and prompt_hidden is not None:
         pred = prompt_hidden
     else:
         pid = int(cfg["_pred_token_id"])
         prompts = [e["input_ids"][:len(e["input_ids"]) - len(e["view_b"])] + [pid] * k for e in chunk]
-        pred = _last_hidden(model, prompts, device)
-    target = _last_hidden(model, [e["view_b"] for e in chunk], device)
+        pred = _last_hidden(model, prompts, device, layer)
+    target = _last_hidden(model, [e["view_b"] for e in chunk], device, layer)
     if cfg.get("jepa_loss", "cos") == "cos":
         return (1 - torch.nn.functional.cosine_similarity(pred, target, dim=-1)).mean()
     return _infonce(pred, target, chunk, cfg)
@@ -216,6 +219,7 @@ def embed_stats(model, examples: List[Dict], cfg: Dict, device: str, mb: int = 8
     pairwise cosine between different next observations (near 1 = collapsed) and the mean
     cosine between prediction and target (what the JEPA loss pulls up)."""
     k = int(cfg.get("jepa_k", 1))
+    layer = int(cfg.get("jepa_layer", -1))
     was = model.training
     model.eval()
     preds, tgts = [], []
@@ -224,8 +228,8 @@ def embed_stats(model, examples: List[Dict], cfg: Dict, device: str, mb: int = 8
         pa = [e["input_ids"][:len(e["input_ids"]) - len(e["view_b"])] for e in chunk]
         if k > 0:
             pa = [x + [int(cfg["_pred_token_id"])] * k for x in pa]
-        preds.append(_last_hidden(model, pa, device).cpu())
-        tgts.append(_last_hidden(model, [e["view_b"] for e in chunk], device).cpu())
+        preds.append(_last_hidden(model, pa, device, layer).cpu())
+        tgts.append(_last_hidden(model, [e["view_b"] for e in chunk], device, layer).cpu())
     if was:
         model.train()
     P, T = torch.cat(preds), torch.cat(tgts)
@@ -277,7 +281,7 @@ def _microbatch_loss(model, chunk: List[Dict], n_tok: int, device: str,
     if lam > 0:
         ph = None
         if want_h:   # k = 0: the last prompt token (just before each answer) is the prediction
-            h = out.hidden_states[-1]
+            h = out.hidden_states[int(cfg.get("jepa_layer", -1))]
             rows = torch.arange(len(chunk), device=device)
             at = torch.tensor([width - len(e["view_b"]) - 1 for e in chunk], device=device)
             ph = h[rows, at].float()

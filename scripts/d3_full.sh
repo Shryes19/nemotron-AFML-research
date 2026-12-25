@@ -15,11 +15,12 @@ PY=.venv-sft/bin/python
 LAM=$($PY -c "import json;print(json.load(open('outputs/d3/chosen.json'))['chosen']['jepa_lambda'])")
 K=$($PY -c "import json;print(json.load(open('outputs/d3/chosen.json'))['chosen']['jepa_k'])")
 LOSS=$($PY -c "import json;print(json.load(open('outputs/d3/chosen.json'))['chosen'].get('jepa_loss','cos'))")
-echo "D3 full runs with loss=$LOSS lambda=$LAM k=$K"
+LAYER=$($PY -c "import json;print(json.load(open('outputs/d3/chosen.json'))['chosen'].get('jepa_layer',-1))")
+echo "D3 full runs with layer=$LAYER loss=$LOSS lambda=$LAM k=$K"
 run() {  # arm env seed
     local arm=$1 env=$2 seed=$3 extra=()
     local out="outputs/${arm,,}_full/${env}_s${seed}"
-    [ "$arm" = D3 ] && extra=(--jepa-lambda "$LAM" --jepa-k "$K" --jepa-loss "$LOSS")
+    [ "$arm" = D3 ] && extra=(--jepa-lambda "$LAM" --jepa-k "$K" --jepa-loss "$LOSS" --jepa-layer "$LAYER")
     mkdir -p "$out"
     PYTHONUNBUFFERED=1 $PY scripts/train_sft.py --env "$env" --seed "$seed" --out "$out" \
         --pred-dir "outputs/${arm,,}_full/candidates_s${seed}" "${extra[@]}" > "$out.log" 2>&1

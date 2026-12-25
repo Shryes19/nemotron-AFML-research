@@ -100,3 +100,12 @@ def test_infonce_training_clears_bank():
            "micro_batch": 1, "lr": 1e-3}
     hist = train_lora(m, CHUNK * 2, 3, cfg, "cpu")
     assert "_jepa_bank" not in cfg and len(hist["jepa"]) == 3
+
+
+def test_middle_layer_option():
+    m = tiny_lm()
+    cfg = {"jepa_lambda": 1.0, "jepa_k": 1, "_pred_token_id": 63, "jepa_layer": -2}
+    loss, jl = _microbatch_loss(m, CHUNK, N_TOK, "cpu", cfg, 2)
+    assert torch.isfinite(jl)
+    r = embed_stats(m, CHUNK, cfg, "cpu")
+    assert r["erank_target"] >= 1.0

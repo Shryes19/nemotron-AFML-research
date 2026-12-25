@@ -48,14 +48,15 @@ def main():
         if s is None:
             continue
         table.append({"name": name, "lambda": float(r["jepa_lambda"]), "k": int(r["jepa_k"]),
-                      "loss": r.get("jepa_loss", "cos"),
+                      "loss": r.get("jepa_loss", "cos"), "layer": int(r.get("jepa_layer", -1)),
                       "exact_at_320": s, "collapsed": collapsed(r, step)})
     ok = [t for t in table if not t["collapsed"]]
     if not ok:
         sys.exit("every D3 pilot run collapsed or failed: no pick")
     best = sorted(ok, key=lambda t: (-round(t["exact_at_320"], 4), t["lambda"], t["k"]))[0]
     out = {"rule": "mean exact over n=256,1024 at step 320, held-out training games; no collapse",
-           "chosen": {"jepa_lambda": best["lambda"], "jepa_k": best["k"], "jepa_loss": best["loss"]},
+           "chosen": {"jepa_lambda": best["lambda"], "jepa_k": best["k"], "jepa_loss": best["loss"],
+                      "jepa_layer": best["layer"]},
            "d3_runs": table, "F": f,
            "widen_grid_hint": best["lambda"] == max(t["lambda"] for t in table)}
     (root / "chosen.json").write_text(json.dumps(out, indent=2))

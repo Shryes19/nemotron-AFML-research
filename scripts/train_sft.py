@@ -108,6 +108,8 @@ def main():
     p.add_argument("--jepa-k", type=int, default=None, help="[PRED] tokens (paper searches 0-4)")
     p.add_argument("--jepa-loss", choices=["cos", "infonce"], default=None,
                    help="cos = paper (1 - cosine); infonce = D3 v2 contrastive (stops collapse)")
+    p.add_argument("--jepa-layer", type=int, default=None,
+                   help="hidden layer for the JEPA vectors (-1 = last, paper; D3 v3 tries -14)")
     p.add_argument("--jepa-tau", type=float, default=None, help="InfoNCE temperature (default 0.1)")
     args = p.parse_args()
 
@@ -125,6 +127,8 @@ def main():
         cfg["jepa_loss"] = args.jepa_loss
     if args.jepa_tau is not None:
         cfg["jepa_tau"] = args.jepa_tau
+    if args.jepa_layer is not None:
+        cfg["jepa_layer"] = args.jepa_layer
     arm = "D3" if float(cfg.get("jepa_lambda", 0) or 0) > 0 else "F"
     if arm == "D3" and args.pred_dir == "outputs/sft_candidates":
         args.pred_dir = "outputs/d3_candidates"   # never overwrite arm F's files
@@ -140,7 +144,7 @@ def main():
     if arm == "D3":
         cfg["_pred_token_id"] = pred_token_id(tok, cfg.get("jepa_pred_token", "<|fim_middle|>"))
         print(f"[D3] LLM-JEPA on: lambda={cfg['jepa_lambda']}  k={cfg.get('jepa_k', 1)}  "
-              f"loss={cfg.get('jepa_loss', 'cos')}")
+              f"loss={cfg.get('jepa_loss', 'cos')}  layer={cfg.get('jepa_layer', -1)}")
     print(f"[{arm}] env={args.env}  model={model_name}  buffer={E['buffer']} ({len(items)} rows)  "
           f"device={args.device}")
 
@@ -278,6 +282,7 @@ def run_pilot(args, cfg, items, model_name, seed, examples_for, prompts_for, max
     out_dir.mkdir(parents=True, exist_ok=True)
     result = {"arm": arm, "jepa_lambda": cfg.get("jepa_lambda", 0), "jepa_k": cfg.get("jepa_k"),
               "jepa_loss": cfg.get("jepa_loss", "cos"), "jepa_tau": cfg.get("jepa_tau"),
+              "jepa_layer": cfg.get("jepa_layer", -1),
               "held_out_games": held, "n_val": len(val), "budgets": {}}
 
     for b in budgets:
