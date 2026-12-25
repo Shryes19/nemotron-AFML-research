@@ -16,7 +16,8 @@ transition: view A = the prompt (observation + action), view B = the next observ
 Enc(x) = last-layer hidden state of the last token. The predictor reuses the LLM itself:
 k [PRED] tokens are appended to view A and the last one's hidden state is the prediction
 (k = 0: the last prompt token itself). Loss = next-token loss + lambda * (1 - cos(Pred(Enc(A)),
-Enc(B))), no stop-gradient. cfg keys: jepa_lambda (0 = plain F), jepa_k, jepa_pred_token.
+Enc(B))), no stop-gradient. cfg keys: jepa_lambda (0 = plain F), jepa_k, jepa_pred_token,
+jepa_loss ("cos" = paper, "infonce" = D3 v2 contrastive version, see _infonce).
 
 Settings and where they come from
 ─────────────────────────────────
@@ -172,7 +173,39 @@ def jepa_term(model, chunk: List[Dict], cfg: Dict, device: str,
         prompts = [e["input_ids"][:len(e["input_ids"]) - len(e["view_b"])] + [pid] * k for e in chunk]
         pred = _last_hidden(model, prompts, device)
     target = _last_hidden(model, [e["view_b"] for e in chunk], device)
-    return (1 - torch.nn.functional.cosine_similarity(pred, target, dim=-1)).mean()
+    if cfg.get("jepa_loss", "cos") == "cos":
+        return (1 - torch.nn.functional.cosine_similarity(pred, target, dim=-1)).mean()
+    return _infonce(pred, target, chunk, cfg)
+
+
+def _infonce(pred: torch.Tensor, target: torch.Tensor, chunk: List[Dict], cfg: Dict) -> torch.Tensor:
+    """Contrastive JEPA loss (D3 v2, fixes the near-collapse seen with plain cosine: next-obs
+    vectors had pairwise cosine ~0.999). Each prediction must pick its own next observation
+    among the chunk's targets (with gradient) plus a bank of DETACHED targets from earlier
+    micro-batches (micro-batches are only 4 rows, too few negatives on their own). Bank rows
+    whose next-observation text equals the positive's are masked out, so identical states are
+    never pushed apart. cfg: jepa_tau (temperature, default 0.1), jepa_bank (size, default 64);
+    the bank itself lives in cfg["_jepa_bank"] (a list), created by train_lora."""
+    tau = float(cfg.get("jepa_tau", 0.1))
+    bank = cfg.setdefault("_jepa_bank", [])
+    p = torch.nn.functional.normalize(pred, dim=-1)
+    t = torch.nn.functional.normalize(target, dim=-1)
+    keys = [tuple(e["view_b"]) for e in chunk]
+    cand, ckeys = [t], list(keys)
+    if bank:
+        cand.append(torch.stack([v for v, _ in bank]).to(t.device))
+        ckeys += [k for _, k in bank]
+    c = torch.cat(cand)
+    logits = p @ c.T / tau
+    n = len(chunk)
+    same = torch.tensor([[ck == k for ck in ckeys] for k in keys], device=t.device)
+    same[torch.arange(n), torch.arange(n)] = False         # keep the positive itself
+    logits = logits.masked_fill(same, float("-inf"))
+    loss = torch.nn.functional.cross_entropy(logits, torch.arange(n, device=t.device))
+    for v, k in zip(t.detach(), keys):
+        bank.append((v.cpu(), k))
+    del bank[: max(0, len(bank) - int(cfg.get("jepa_bank", 64)))]
+    return loss
 
 
 @torch.no_grad()
@@ -277,6 +310,7 @@ def train_lora(model, examples: List[Dict], steps: int, cfg: Dict, device: str, 
     hist = {"step": [], "loss": [], "evals": []}
     eval_at = set(eval_at)
     jepa_on = float(cfg.get("jepa_lambda", 0.0)) > 0
+    cfg["_jepa_bank"] = []          # InfoNCE negatives bank: fresh for every training run
     if jepa_on and int(cfg.get("jepa_k", 1)) > 0 and "_pred_token_id" not in cfg:
         raise ValueError("LLM-JEPA with jepa_k > 0 needs cfg['_pred_token_id'] (see pred_token_id)")
     model.train()
@@ -318,6 +352,7 @@ def train_lora(model, examples: List[Dict], steps: int, cfg: Dict, device: str, 
             hist["evals"].append(r)
     model.eval()
     hist["seconds"] = round(time.time() - t0, 1)
+    cfg.pop("_jepa_bank", None)     # holds tensors: never saved with the config
     return hist
 
 

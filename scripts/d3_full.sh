@@ -14,11 +14,12 @@ PY=.venv-sft/bin/python
     echo "pick failed, see outputs/d3/pick.log"; exit 1; }
 LAM=$($PY -c "import json;print(json.load(open('outputs/d3/chosen.json'))['chosen']['jepa_lambda'])")
 K=$($PY -c "import json;print(json.load(open('outputs/d3/chosen.json'))['chosen']['jepa_k'])")
-echo "D3 full runs with lambda=$LAM k=$K"
+LOSS=$($PY -c "import json;print(json.load(open('outputs/d3/chosen.json'))['chosen'].get('jepa_loss','cos'))")
+echo "D3 full runs with loss=$LOSS lambda=$LAM k=$K"
 run() {  # arm env seed
     local arm=$1 env=$2 seed=$3 extra=()
     local out="outputs/${arm,,}_full/${env}_s${seed}"
-    [ "$arm" = D3 ] && extra=(--jepa-lambda "$LAM" --jepa-k "$K")
+    [ "$arm" = D3 ] && extra=(--jepa-lambda "$LAM" --jepa-k "$K" --jepa-loss "$LOSS")
     mkdir -p "$out"
     PYTHONUNBUFFERED=1 $PY scripts/train_sft.py --env "$env" --seed "$seed" --out "$out" \
         --pred-dir "outputs/${arm,,}_full/candidates_s${seed}" "${extra[@]}" > "$out.log" 2>&1

@@ -80,3 +80,23 @@ def test_embed_stats_collapse_check(k):
     assert 1.0 <= r["erank_target"] <= len(exs) and 1.0 <= r["erank_pred"] <= len(exs)
     assert -1.0 <= r["target_pair_cos"] <= 1.0 and -1.0 <= r["pred_target_cos"] <= 1.0
     assert m.training   # restored
+
+
+def test_infonce_loss_runs_and_masks_identical_targets():
+    m = tiny_lm()
+    cfg = {"jepa_lambda": 1.0, "jepa_k": 1, "_pred_token_id": 63, "jepa_loss": "infonce",
+           "jepa_bank": 4}
+    dup = CHUNK + [ex([9, 3, 5], [10, 11, 2])]        # same next obs as row 0
+    loss, jl = _microbatch_loss(m, dup, 10, "cpu", cfg, 3)
+    assert jl is not None and torch.isfinite(jl) and torch.isfinite(loss)
+    assert len(cfg["_jepa_bank"]) == 3
+    _microbatch_loss(m, CHUNK, N_TOK, "cpu", cfg, 2)
+    assert len(cfg["_jepa_bank"]) == 4                 # capped at jepa_bank
+
+
+def test_infonce_training_clears_bank():
+    m = tiny_lm()
+    cfg = {"jepa_lambda": 1.0, "jepa_k": 0, "jepa_loss": "infonce", "batch_size": 2,
+           "micro_batch": 1, "lr": 1e-3}
+    hist = train_lora(m, CHUNK * 2, 3, cfg, "cpu")
+    assert "_jepa_bank" not in cfg and len(hist["jepa"]) == 3

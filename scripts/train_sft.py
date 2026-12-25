@@ -106,6 +106,9 @@ def main():
     p.add_argument("--jepa-lambda", type=float, default=None,
                    help="> 0 turns on the LLM-JEPA loss (arm D3); default sft.jepa_lambda or 0 (arm F)")
     p.add_argument("--jepa-k", type=int, default=None, help="[PRED] tokens (paper searches 0-4)")
+    p.add_argument("--jepa-loss", choices=["cos", "infonce"], default=None,
+                   help="cos = paper (1 - cosine); infonce = D3 v2 contrastive (stops collapse)")
+    p.add_argument("--jepa-tau", type=float, default=None, help="InfoNCE temperature (default 0.1)")
     args = p.parse_args()
 
     cfg_all = load_config(args.config)
@@ -118,6 +121,10 @@ def main():
         cfg["jepa_lambda"] = args.jepa_lambda
     if args.jepa_k is not None:
         cfg["jepa_k"] = args.jepa_k
+    if args.jepa_loss is not None:
+        cfg["jepa_loss"] = args.jepa_loss
+    if args.jepa_tau is not None:
+        cfg["jepa_tau"] = args.jepa_tau
     arm = "D3" if float(cfg.get("jepa_lambda", 0) or 0) > 0 else "F"
     if arm == "D3" and args.pred_dir == "outputs/sft_candidates":
         args.pred_dir = "outputs/d3_candidates"   # never overwrite arm F's files
@@ -132,7 +139,8 @@ def main():
     tok = load_tokenizer(model_name)
     if arm == "D3":
         cfg["_pred_token_id"] = pred_token_id(tok, cfg.get("jepa_pred_token", "<|fim_middle|>"))
-        print(f"[D3] LLM-JEPA on: lambda={cfg['jepa_lambda']}  k={cfg.get('jepa_k', 1)}")
+        print(f"[D3] LLM-JEPA on: lambda={cfg['jepa_lambda']}  k={cfg.get('jepa_k', 1)}  "
+              f"loss={cfg.get('jepa_loss', 'cos')}")
     print(f"[{arm}] env={args.env}  model={model_name}  buffer={E['buffer']} ({len(items)} rows)  "
           f"device={args.device}")
 
@@ -269,6 +277,7 @@ def run_pilot(args, cfg, items, model_name, seed, examples_for, prompts_for, max
                                 else f"outputs/d3/pilot_{args.env}_l{cfg['jepa_lambda']}_k{cfg.get('jepa_k', 1)}"))
     out_dir.mkdir(parents=True, exist_ok=True)
     result = {"arm": arm, "jepa_lambda": cfg.get("jepa_lambda", 0), "jepa_k": cfg.get("jepa_k"),
+              "jepa_loss": cfg.get("jepa_loss", "cos"), "jepa_tau": cfg.get("jepa_tau"),
               "held_out_games": held, "n_val": len(val), "budgets": {}}
 
     for b in budgets:

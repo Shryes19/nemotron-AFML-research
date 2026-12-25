@@ -4,7 +4,8 @@
 Rule (set before seeing any result): mean held-out exact match over the pilot budgets
 (n=256 and 1024) at the last pilot step (320), on held-out TRAINING games only. A run whose
 next-observation vectors collapsed (effective rank < 2 at the last step) is excluded. Ties
-go to the smaller lambda, then the smaller k. Arm F's score at the same step and at its last
+go to the smaller lambda, then the smaller k. Plain-cosine (v1) and InfoNCE (v2) runs
+compete under the same rule. Arm F's score at the same step and at its last
 step (compute-matched) is printed next to it for the record; it does not change the pick.
 
 Usage: python scripts/d3_pick.py [outputs/d3] -> writes outputs/d3/chosen.json
@@ -47,13 +48,14 @@ def main():
         if s is None:
             continue
         table.append({"name": name, "lambda": float(r["jepa_lambda"]), "k": int(r["jepa_k"]),
+                      "loss": r.get("jepa_loss", "cos"),
                       "exact_at_320": s, "collapsed": collapsed(r, step)})
     ok = [t for t in table if not t["collapsed"]]
     if not ok:
         sys.exit("every D3 pilot run collapsed or failed: no pick")
     best = sorted(ok, key=lambda t: (-round(t["exact_at_320"], 4), t["lambda"], t["k"]))[0]
     out = {"rule": "mean exact over n=256,1024 at step 320, held-out training games; no collapse",
-           "chosen": {"jepa_lambda": best["lambda"], "jepa_k": best["k"]},
+           "chosen": {"jepa_lambda": best["lambda"], "jepa_k": best["k"], "jepa_loss": best["loss"]},
            "d3_runs": table, "F": f,
            "widen_grid_hint": best["lambda"] == max(t["lambda"] for t in table)}
     (root / "chosen.json").write_text(json.dumps(out, indent=2))
@@ -61,7 +63,7 @@ def main():
         print(f"  {t['name']:<36} exact {t['exact_at_320']:.3f}{'  COLLAPSED' if t['collapsed'] else ''}")
     if f:
         print(f"  F at 320: {f['exact_at_320']:.3f}   F at {f['last_step']} (compute-matched): {f['exact_at_last']:.3f}")
-    print(f"chosen lambda={best['lambda']} k={best['k']} -> {root / 'chosen.json'}")
+    print(f"chosen loss={best['loss']} lambda={best['lambda']} k={best['k']} -> {root / 'chosen.json'}")
 
 
 if __name__ == "__main__":
