@@ -26,6 +26,8 @@ run() {  # arm env seed
         --pred-dir "outputs/${arm,,}_full/candidates_s${seed}" "${extra[@]}" > "$out.log" 2>&1
 }
 for env in bytesized32 alfworld sciworld; do run D3 "$env" 42; done
+# SEED42_ONLY=1 stops here: one D3 seed, paired with the existing F run.
+[ "${SEED42_ONLY:-0}" = 1 ] && exit 0
 for seed in 0 1; do
     for env in bytesized32 alfworld sciworld; do run D3 "$env" "$seed"; run F "$env" "$seed"; done
 done
