@@ -412,3 +412,28 @@ def test_observation_decoders_see_what_they_claim(reads):
     assert torch.equal(seen[0][1], seen[1][1]) != use_act    # the action text is visible only if claimed
     with pytest.raises(ValueError):
         decode(dec, tok, z, cfg, reads=reads)
+
+
+def test_decoder_loss_and_generation_match_the_full_lm():
+    """Logits only on the target (26 Dec, for long observation contexts) must not change anything."""
+    torch.manual_seed(0)
+    tok = CharTokenizer()
+    dec = SlotDecoder(tiny_lm(), cond_dim=SMALL.slots * SMALL.dim).eval()
+    z = torch.randn(3, SMALL.slots, SMALL.dim)
+    tids, tmask = tok(["abc", "hello there", "x"], return_tensors="pt", padding=True).values()
+    cids, cmask = tok(["a room", "b", "a long room text"], return_tensors="pt", padding=True).values()
+    for ctx in ((None, None), (cids, cmask)):
+        pre, pmask = dec._prompt(z, False, *ctx)
+        inputs = torch.cat([pre, dec.lm.get_input_embeddings()(tids)], 1)
+        mask = torch.cat([pmask, tmask], 1)
+        labels = torch.cat([torch.full(pre.shape[:2], -100), tids.masked_fill(tmask == 0, -100)], 1)
+        ref = dec.lm(inputs_embeds=inputs, attention_mask=mask, labels=labels).loss
+        assert float(dec(z, tids, tmask, *ctx)) == pytest.approx(float(ref), rel=1e-5)
+    # greedy generation equals argmax over the full LM's logits, step by step
+    got = dec.generate(z[:1], eos_id=-1, max_new_tokens=5)[0]
+    pre, mask = dec._prompt(z[:1], False, None, None)
+    seq = pre
+    for i in range(5):
+        nxt = int(dec.lm(inputs_embeds=seq, attention_mask=torch.ones(seq.shape[:2], dtype=torch.long)).logits[0, -1].argmax())
+        assert nxt == got[i]
+        seq = torch.cat([seq, dec.lm.get_input_embeddings()(torch.tensor([[nxt]]))], 1)

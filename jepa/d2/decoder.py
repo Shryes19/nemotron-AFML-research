@@ -77,18 +77,26 @@ class SlotDecoder(nn.Module):
         ctx = self.lm.get_input_embeddings()(ctx_ids)
         return torch.cat([pre, ctx], dim=1), torch.cat([mask, ctx_mask.long()], dim=1)
 
+    def _body(self, inputs_embeds, attention_mask, **kw):
+        """The LM without its output head (last hidden states), so logits can be made only where
+        they are needed: with a long observation as context, logits for every position would not
+        fit in 12 GB (batch x tokens x 49k vocabulary)."""
+        return self.lm.base_model(inputs_embeds=inputs_embeds, attention_mask=attention_mask, **kw)
+
     def forward(self, z: torch.Tensor, target_ids: torch.Tensor,
                 target_mask: torch.Tensor, ctx_ids: torch.Tensor | None = None,
                 ctx_mask: torch.Tensor | None = None) -> torch.Tensor:
-        """Teacher-forced LM loss on the target text (z should be the detached TRUE next state)."""
+        """Teacher-forced LM loss on the target text (z should be the detached TRUE next state).
+        Same value as the LM's own loss with -100 on the prompt, but logits only for the target."""
         pre, pmask = self._prompt(z, self.training, ctx_ids, ctx_mask)
         emb = self.lm.get_input_embeddings()(target_ids)
         inputs = torch.cat([pre, emb], dim=1)
         mask = torch.cat([pmask.to(target_mask.dtype), target_mask], dim=1)
+        hidden = self._body(inputs, mask).last_hidden_state
+        p, t = pre.size(1), target_ids.size(1)
+        logits = self.lm.get_output_embeddings()(hidden[:, p - 1:p + t - 1]).float()
         labels = target_ids.masked_fill(target_mask == 0, -100)
-        labels = torch.cat([torch.full(pre.shape[:2], -100, dtype=labels.dtype,
-                                       device=labels.device), labels], dim=1)
-        return self.lm(inputs_embeds=inputs, attention_mask=mask, labels=labels).loss
+        return F.cross_entropy(logits.reshape(-1, logits.size(-1)), labels.reshape(-1), ignore_index=-100)
 
     @torch.no_grad()
     def generate(self, z: torch.Tensor, eos_id: int, max_new_tokens: int = 128,
@@ -97,8 +105,9 @@ class SlotDecoder(nn.Module):
         """Greedy decoding from the prefix (and context). Returns token ids per row (EOS removed)."""
         pre, mask = self._prompt(z, False, ctx_ids, ctx_mask)
         n = pre.size(0)
-        out = self.lm(inputs_embeds=pre, attention_mask=mask, use_cache=True)
-        past, logits = out.past_key_values, out.logits[:, -1]
+        out = self._body(pre, mask, use_cache=True)
+        head = self.lm.get_output_embeddings()
+        past, logits = out.past_key_values, head(out.last_hidden_state[:, -1])
         done = torch.zeros(n, dtype=torch.bool, device=pre.device)
         ids: list[list[int]] = [[] for _ in range(n)]
         emb = self.lm.get_input_embeddings()
@@ -113,9 +122,8 @@ class SlotDecoder(nn.Module):
             if bool(done.all()):
                 break
             mask = torch.cat([mask, torch.ones(n, 1, dtype=mask.dtype, device=mask.device)], dim=1)
-            out = self.lm(inputs_embeds=emb(nxt).unsqueeze(1), attention_mask=mask,
-                          past_key_values=past, use_cache=True)
-            past, logits = out.past_key_values, out.logits[:, -1]
+            out = self._body(emb(nxt).unsqueeze(1), mask, past_key_values=past, use_cache=True)
+            past, logits = out.past_key_values, head(out.last_hidden_state[:, -1])
         return ids
 
 
