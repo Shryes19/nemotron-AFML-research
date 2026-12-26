@@ -1,4 +1,4 @@
-"""Lightweight decoder for D2: SmolLM2-135M reading ONLY the predicted slots.
+"""Lightweight decoder for D2: SmolLM2-135M reading the predicted slots.
 
 Recipe from the PRH paper's LLM decoder (Balestriero and LeCun; spec section 2.6):
     c  = normalize(z - mu)                     mu = EMA of z (momentum 0.01), training only
@@ -7,8 +7,9 @@ Recipe from the PRH paper's LLM decoder (Balestriero and LeCun; spec section 2.6
 Matched noise: sigma = sqrt(1 / c_res^2 - 1), where c_res is the validation cosine between
 predicted and true (centred, normalised) next-state vectors.
 
-The decoder never sees the observation or the action (design rule 1), so every detail it
-writes must come from D2's latent.
+By default the decoder never sees the observation or the action (design rule 1), so every detail
+it writes must come from D2's latent. The optional context tokens carry a retrieved budget text, or
+(test of 26 Dec, train.DEC_READS) the current observation, always next to a control without the latent.
 """
 
 from __future__ import annotations

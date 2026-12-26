@@ -31,6 +31,7 @@ import json
 import random
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import torch
@@ -40,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from jepa.d2 import data as d2data  # noqa: E402
 from jepa.d2.decoder import SlotDecoder, cosine_after_centering, matched_sigma  # noqa: E402
 from jepa.d2.model import D2Config, D2Model  # noqa: E402
-from jepa.d2.train import (TrainConfig, decode, encode_next, measure_c_res,  # noqa: E402
+from jepa.d2.train import (DEC_READS, TrainConfig, decode, encode_next, measure_c_res,  # noqa: E402
                            nearest_index, nearest_neighbour, predict_next, train_decoder,
                            train_jepa)
 from wm.utility.score import normalize, word_f1  # noqa: E402
@@ -66,6 +67,45 @@ def load_models(args, cfg: D2Config, device: str):
     if args.grad_checkpointing:
         encoder.gradient_checkpointing_enable()
     return encoder, enc_tok, lm, dec_tok
+
+
+def run_extra_decoder(name, args, mcfg, model, enc_tok, view, tcfg, heldout, tune, budget, bdir):
+    """Train and score one observation-reading decoder on the already trained, frozen JEPA."""
+    torch.manual_seed(args.seed)
+    t0 = time.time()
+    if args.tiny:
+        from test_d2_model import CharTokenizer, tiny_lm
+        lm, dec_tok = tiny_lm(), CharTokenizer()
+    else:
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        dec_tok = AutoTokenizer.from_pretrained(args.decoder)
+        dec_tok.pad_token = dec_tok.pad_token or dec_tok.eos_token
+        dec_tok.padding_side = "right"
+        lm = AutoModelForCausalLM.from_pretrained(args.decoder)
+        if args.grad_checkpointing:   # observations make the decoder input up to ~1000 tokens long
+            lm.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    decoder = SlotDecoder(lm, cond_dim=mcfg.slots * mcfg.dim).to(args.device)
+    cfg = replace(tcfg, dec_steps=args.extra_dec_steps or tcfg.dec_steps)
+    hist = train_decoder(decoder, model, enc_tok, dec_tok, view, cfg, args.device, 0.0, reads=name)
+
+    def write(obs, acts):
+        z = predict_next(model, enc_tok, obs, acts, cfg, args.device)
+        return decode(decoder, dec_tok, z, cfg, reads=name, obs=obs, actions=acts)
+
+    res = {"dec_steps": cfg.dec_steps, "final_loss": hist[-1]["loss"]}
+    for split, rows in (("heldout", heldout), ("tune", tune)):
+        preds = write([t["obs"] for t in rows], [t["action"] for t in rows])
+        res[split] = fidelity(preds, [t["obs_next"] for t in rows])
+    if args.queries:
+        with open(args.queries, encoding="utf-8") as f, \
+                open(bdir / f"candidates_{name}.jsonl", "w", encoding="utf-8") as out:
+            for q in (json.loads(line) for line in f if line.strip()):
+                acts = list(q["actions"])
+                out.write(json.dumps({"id": q["id"], "budget": budget, "arm": f"D2-{name}", "actions": acts,
+                                      "pred_next": write([q["obs"]] * len(acts), acts)}) + "\n")
+    res["seconds"] = round(time.time() - t0, 1)
+    print(f"[extra decoder {name}] {json.dumps(res)}")
+    return res
 
 
 def load_teacher(args, items: list[dict], device: str) -> dict | None:
@@ -229,6 +269,10 @@ def main():
                    help="slots the decoder is trained on (test time always reads predicted slots)")
     p.add_argument("--dec-retrieve", action="store_true",
                    help="decoder also reads the nearest budget next-state text and learns to edit it")
+    p.add_argument("--extra-decoders", nargs="*", default=[], choices=[k for k in DEC_READS if k != "latent"],
+                   help="after the normal decoder, train these on the same frozen JEPA; each writes "
+                        "candidates_<name>.jsonl and its scores to extra_decoders in results.json")
+    p.add_argument("--extra-dec-steps", type=int, default=None, help="default: same as the normal decoder")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = p.parse_args()
 
@@ -402,6 +446,9 @@ def main():
         if args.queries:
             write_candidates(args, model, decoder, enc_tok, dec_tok, tcfg, bank, bank_texts, b, bdir,
                              teacher_bank=teacher_bank)
+        for name in args.extra_decoders:
+            res.setdefault("extra_decoders", {})[name] = run_extra_decoder(
+                name, args, mcfg, model, enc_tok, view, tcfg, heldout, tune, b, bdir)
         if not args.tiny and not args.no_checkpoint:
             torch.save({"model": model.state_dict(), "decoder": decoder.state_dict(),
                         "train_rows": view.rows, "budget": b, "config": results["model"],

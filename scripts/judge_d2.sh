@@ -71,6 +71,10 @@ PY
             for s in $sets; do
                 score "$s" "$arm-nn" jepa "$b/candidates_nn.jsonl" "$OUT/scored/${s}__$arm-nn__s${seed}__b$n.jsonl"
                 score "$s" "$arm-dec" generic "$b/candidates_dec.jsonl" "$OUT/scored/${s}__$arm-dec__s${seed}__b$n.jsonl"
+                for x in obs obs_act obs_act_nolatent; do     # observation-reading decoders, if any
+                    [ -s "$b/candidates_$x.jsonl" ] || continue
+                    score "$s" "$arm-$x" generic "$b/candidates_$x.jsonl" "$OUT/scored/${s}__$arm-${x}__s${seed}__b$n.jsonl"
+                done
             done
         done
     done

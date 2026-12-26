@@ -220,7 +220,7 @@ def test_decoder_reads_only_vectors():
     import inspect
     params = inspect.signature(SlotDecoder.forward).parameters
     # D2 v2: the only optional extra input is a retrieved BUDGET next-state text (ctx), picked by
-    # the latent; the decoder still never reads the observation or the action.
+    # the latent, or (26 Dec test, DEC_READS) the current observation. The default reads neither.
     assert list(params) == ["self", "z", "target_ids", "target_mask", "ctx_ids", "ctx_mask"]
     assert params["ctx_ids"].default is None and params["ctx_mask"].default is None
 
@@ -375,3 +375,40 @@ def test_decoder_variants_train_and_decode(dec_input, retrieve):
     ctx = [items[i]["obs_next"] for i in range(3)] if retrieve else None
     out = decode(dec, tok, z, cfg, ctx_texts=ctx)
     assert len(out) == 3 and all(isinstance(s, str) for s in out)
+
+
+# ---- 26 Dec: decoders that also read the current observation ----
+
+def test_obs_tokens_keep_action_and_separator():
+    from jepa.d2.train import CTX_SEP, obs_tokens
+    tok = CharTokenizer()
+    cfg = quick_cfg(dec_ctx_tokens=10)
+    ids, mask = obs_tokens(tok, ["o" * 50, "ab"], ["go", "go"], cfg, "cpu")
+    tail = tok(["\n[ACTION] go" + CTX_SEP], return_tensors="pt", padding=True, truncation=True, max_length=200)
+    n = tail["input_ids"].size(1)
+    for i, length in enumerate((10 + n, 2 + n)):
+        assert int(mask[i].sum()) == length and mask[i, -1] == 1          # padding on the left only
+        assert ids[i, -n:].tolist() == tail["input_ids"][0].tolist()       # never cut
+
+
+@pytest.mark.parametrize("reads", ["obs", "obs_act", "obs_act_nolatent"])
+def test_observation_decoders_see_what_they_claim(reads):
+    from jepa.d2.train import DEC_READS
+    tok = CharTokenizer()
+    items = fake_items(40)
+    model = D2Model(tiny_encoder(), SMALL)
+    dec = SlotDecoder(tiny_lm(), cond_dim=SMALL.slots * SMALL.dim)
+    view = d2data.BudgetView(items, list(range(16)), 16)
+    cfg = quick_cfg(dec_steps=3)
+    train_decoder(dec, model, tok, tok, view, cfg, "cpu", 0.0, log=lambda *_: None, reads=reads)
+    seen = []
+    orig = dec.generate
+    dec.generate = lambda z, eos, n, ids, mask: seen.append((z.clone(), ids.clone())) or orig(z, eos, n, ids, mask)
+    z = torch.randn(1, SMALL.slots, SMALL.dim)
+    for act in ("go north", "eat soup"):
+        assert len(decode(dec, tok, z, cfg, reads=reads, obs=["a room"], actions=[act])) == 1
+    use_latent, _, use_act = DEC_READS[reads]
+    assert bool(seen[0][0].abs().sum() > 0) == use_latent
+    assert torch.equal(seen[0][1], seen[1][1]) != use_act    # the action text is visible only if claimed
+    with pytest.raises(ValueError):
+        decode(dec, tok, z, cfg, reads=reads)

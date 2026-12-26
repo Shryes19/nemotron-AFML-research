@@ -93,7 +93,8 @@ def main():
                       if (q := Path(args.base) / f"{s}_{a}_top1_b{n}.jsonl").exists()} for a in "GFD"}
         others.update({a: {c: {i: st.mean(r[i] for r in v.values()) for i in set.intersection(*map(set, v.values()))}
                            for c, v in arms[a].items()}
-                       for a in arms if a != arm and a.split("-")[-1] == arm.split("-")[-1]})
+                       for a in arms if a != arm and (a.split("-")[-1] == arm.split("-")[-1]
+                                                      or a.endswith("-obs_act_nolatent"))})
         for name, other in others.items():
             res = compare(mine, other)
             if res is None:
