@@ -1,0 +1,105 @@
+LLM_BASE_URL = http://localhost:8011/v1 | model = Qwen/Qwen2.5-7B-Instruct-AWQ
+reply: ready | cached: False | latency_s: 0.237
+F top1 budget=256: 328 states, mean regret 0.588, gold-hit 0.494 (0 skipped)
+judge repeat on arm F: 328 states, same regret 100.0%, mean 0.588 -> 0.588
+D3 top1 budget=32: 328 states, mean regret 1.046, gold-hit 0.442 (0 skipped)
+D3 top1 budget=64: 328 states, mean regret 0.970, gold-hit 0.521 (0 skipped)
+D3 top1 budget=128: 328 states, mean regret 0.811, gold-hit 0.503 (0 skipped)
+D3 top1 budget=256: 328 states, mean regret 0.570, gold-hit 0.524 (0 skipped)
+D3 top1 budget=512: 328 states, mean regret 0.570, gold-hit 0.530 (0 skipped)
+D3 top1 budget=1024: 328 states, mean regret 0.488, gold-hit 0.537 (0 skipped)
+D3 top1 budget=32: 193 states, mean regret 0.689, gold-hit 0.451 (0 skipped)
+D3 top1 budget=64: 193 states, mean regret 0.617, gold-hit 0.368 (0 skipped)
+D3 top1 budget=128: 193 states, mean regret 0.648, gold-hit 0.358 (0 skipped)
+D3 top1 budget=256: 193 states, mean regret 0.565, gold-hit 0.378 (0 skipped)
+D3 top1 budget=512: 193 states, mean regret 0.534, gold-hit 0.326 (0 skipped)
+D3 top1 budget=1024: 193 states, mean regret 0.513, gold-hit 0.363 (0 skipped)
+D3 top1 budget=32: 182 states, mean regret 0.088, gold-hit 0.643 (0 skipped)
+D3 top1 budget=64: 182 states, mean regret 0.187, gold-hit 0.599 (0 skipped)
+D3 top1 budget=128: 182 states, mean regret 0.099, gold-hit 0.610 (0 skipped)
+D3 top1 budget=256: 182 states, mean regret 0.093, gold-hit 0.632 (0 skipped)
+D3 top1 budget=512: 182 states, mean regret 0.071, gold-hit 0.626 (0 skipped)
+D3 top1 budget=1024: 182 states, mean regret 0.033, gold-hit 0.615 (0 skipped)
+D3 top1 budget=32: 323 states, mean regret 0.074, gold-hit 0.514 (0 skipped)
+D3 top1 budget=64: 323 states, mean regret 0.074, gold-hit 0.514 (0 skipped)
+D3 top1 budget=128: 323 states, mean regret 0.071, gold-hit 0.517 (0 skipped)
+D3 top1 budget=256: 323 states, mean regret 0.111, gold-hit 0.520 (0 skipped)
+D3 top1 budget=512: 323 states, mean regret 0.056, gold-hit 0.520 (0 skipped)
+D3 top1 budget=1024: 323 states, mean regret 0.028, gold-hit 0.529 (0 skipped)
+set               n  vs     D3  other    diff   95% CI
+bytesized32      32  F   1.046  1.098  -0.052   [-0.226, +0.122]
+bytesized32      64  F   0.970  1.034  -0.064   [-0.226, +0.104]
+bytesized32     128  F   0.811  0.662  +0.149   [+0.015, +0.290]
+bytesized32     256  F   0.570  0.588  -0.018   [-0.183, +0.137]
+bytesized32     512  F   0.570  0.466  +0.104   [-0.024, +0.244]
+bytesized32    1024  F   0.488  0.442  +0.046   [-0.079, +0.183]
+alfworld         32  F   0.689  0.715  -0.026   [-0.135, +0.078]
+alfworld         64  F   0.617  0.648  -0.031   [-0.124, +0.052]
+alfworld        128  F   0.648  0.622  +0.026   [-0.161, +0.223]
+alfworld        256  F   0.565  0.622  -0.057   [-0.223, +0.083]
+alfworld        512  F   0.534  0.617  -0.083   [-0.207, +0.026]
+alfworld       1024  F   0.513  0.580  -0.067   [-0.218, +0.057]
+sciworld         32  F   0.088  0.126  -0.038   [-0.088, +0.000]
+sciworld         64  F   0.187  0.115  +0.071   [+0.022, +0.126]
+sciworld        128  F   0.099  0.126  -0.027   [-0.088, +0.027]
+sciworld        256  F   0.093  0.066  +0.027   [-0.044, +0.132]
+sciworld        512  F   0.071  0.126  -0.055   [-0.121, -0.011]
+sciworld       1024  F   0.033  0.049  -0.016   [-0.060, +0.022]
+sciworld_seen    32  F   0.074  0.053  +0.022   [-0.019, +0.065]
+sciworld_seen    64  F   0.074  0.167  -0.093   [-0.214, -0.003]
+sciworld_seen   128  F   0.071  0.118  -0.046   [-0.090, -0.006]
+sciworld_seen   256  F   0.111  0.124  -0.012   [-0.043, +0.019]
+sciworld_seen   512  F   0.056  0.090  -0.034   [-0.142, +0.056]
+sciworld_seen  1024  F   0.028  0.084  -0.056   [-0.136, -0.006]
+bytesized32      32  G   1.046  1.037  +0.009   [-0.250, +0.265]
+bytesized32      64  G   0.970  0.930  +0.040   [-0.192, +0.271]
+bytesized32     128  G   0.811  0.921  -0.110   [-0.335, +0.116]
+bytesized32     256  G   0.570  0.732  -0.162   [-0.341, +0.006]
+bytesized32     512  G   0.570  0.649  -0.079   [-0.259, +0.107]
+bytesized32    1024  G   0.488  0.595  -0.107   [-0.308, +0.107]
+alfworld         32  G   0.689  0.824  -0.135   [-0.352, +0.073]
+alfworld         64  G   0.617  0.663  -0.047   [-0.244, +0.150]
+alfworld        128  G   0.648  0.632  +0.016   [-0.197, +0.238]
+alfworld        256  G   0.565  0.606  -0.041   [-0.259, +0.171]
+alfworld        512  G   0.534  0.534  +0.000   [-0.176, +0.176]
+alfworld       1024  G   0.513  0.539  -0.026   [-0.218, +0.171]
+sciworld         32  G   0.088  0.187  -0.099   [-0.203, +0.022]
+sciworld         64  G   0.187  0.264  -0.077   [-0.214, +0.071]
+sciworld        128  G   0.099  0.110  -0.011   [-0.104, +0.121]
+sciworld        256  G   0.093  0.104  -0.011   [-0.093, +0.093]
+sciworld        512  G   0.071  0.137  -0.066   [-0.159, +0.049]
+sciworld       1024  G   0.033  0.126  -0.093   [-0.203, -0.016]
+sciworld_seen    32  G   0.074  0.133  -0.059   [-0.121, +0.000]
+sciworld_seen    64  G   0.074  0.096  -0.022   [-0.077, +0.031]
+sciworld_seen   128  G   0.071  0.118  -0.046   [-0.102, +0.003]
+sciworld_seen   256  G   0.111  0.096  +0.015   [-0.071, +0.124]
+sciworld_seen   512  G   0.056  0.105  -0.050   [-0.111, +0.015]
+sciworld_seen  1024  G   0.028  0.093  -0.065   [-0.121, -0.006]
+bytesized32      32  D   1.046  1.744  -0.698   [-0.966, -0.445]
+bytesized32      64  D   0.970  1.780  -0.811   [-1.095, -0.546]
+bytesized32     128  D   0.811  1.585  -0.774   [-1.018, -0.530]
+bytesized32     256  D   0.570  1.530  -0.960   [-1.201, -0.729]
+bytesized32     512  D   0.570  1.405  -0.835   [-1.061, -0.619]
+bytesized32    1024  D   0.488  1.131  -0.643   [-0.863, -0.430]
+alfworld         32  D   0.689  0.938  -0.249   [-0.482, -0.021]
+alfworld         64  D   0.617  1.021  -0.404   [-0.622, -0.197]
+alfworld        128  D   0.648  1.026  -0.378   [-0.617, -0.150]
+alfworld        256  D   0.565  0.979  -0.415   [-0.642, -0.212]
+alfworld        512  D   0.534  0.902  -0.368   [-0.565, -0.187]
+alfworld       1024  D   0.513  0.803  -0.290   [-0.518, -0.098]
+sciworld         32  D   0.088  0.577  -0.489   [-0.654, -0.341]
+sciworld         64  D   0.187  0.346  -0.159   [-0.302, -0.022]
+sciworld        128  D   0.099  0.302  -0.203   [-0.319, -0.104]
+sciworld        256  D   0.093  0.258  -0.165   [-0.280, -0.066]
+sciworld        512  D   0.071  0.385  -0.313   [-0.440, -0.203]
+sciworld       1024  D   0.033  0.181  -0.148   [-0.242, -0.071]
+sciworld_seen    32  D   0.074  0.656  -0.582   [-0.743, -0.430]
+sciworld_seen    64  D   0.074  0.486  -0.412   [-0.560, -0.288]
+sciworld_seen   128  D   0.071  0.350  -0.279   [-0.359, -0.201]
+sciworld_seen   256  D   0.111  0.334  -0.223   [-0.328, -0.099]
+sciworld_seen   512  D   0.056  0.272  -0.217   [-0.288, -0.149]
+sciworld_seen  1024  D   0.028  0.276  -0.248   [-0.375, -0.142]
+POOLED D3 - F: -0.014 [-0.041, +0.013]
+POOLED D3 - G: -0.051 [-0.099, -0.002]
+POOLED D3 - D: -0.428 [-0.489, -0.367]
+rule: D3 does not beat F, no more seeds
