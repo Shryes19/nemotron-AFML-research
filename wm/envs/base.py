@@ -76,4 +76,7 @@ def make_env(name: str) -> TextEnv:
     if name == "appworld":
         from wm.envs.appworld_env import AppWorldEnv
         return AppWorldEnv()
+    if name == "taubench":
+        from wm.envs.tau_env import TauEnv
+        return TauEnv()
     raise ValueError("unknown env: %s" % name)

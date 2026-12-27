@@ -21,7 +21,7 @@ One transition = one code cell the agent ran: `o_t` is the `wm.obs` composite wi
 ```bash
 cd ~/nemotron-AFML-research
 python -m wm.appworld_import --outputs ~/appworld/experiments/outputs --appworld-root ~/appworld --out-dir data/raw
-python scripts/appworld_buffers.py --raw-dir data/raw
+python scripts/lowcopy_buffers.py --env appworld --raw-dir data/raw
 ```
 
 | File | Rows | Source |

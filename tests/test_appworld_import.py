@@ -101,3 +101,41 @@ def test_choose_distinct_keeps_only_new_outcomes(tmp_path):
     assert len(set(outs)) == 5
     # cached outcomes are reused
     assert len([json.loads(l) for l in open(tmp_path / "c.jsonl")]) >= 5
+
+
+# ---------------------------------------------------------------- tau-bench importer
+
+from wm.tau_import import action_text, episode_rows as tau_rows, parse_action, tool_steps  # noqa: E402
+
+MSGS = [
+    {"role": "assistant", "content": "Hi! How can I help?"},
+    {"role": "user", "content": "Cancel my order #W1."},
+    {"role": "assistant", "tool_calls": [
+        {"id": "c1", "name": "get_order_details", "arguments": {"order_id": "#W1"}, "requestor": "assistant"},
+        {"id": "c2", "name": "get_user_details", "arguments": {"user_id": "u"}, "requestor": "assistant"}]},
+    {"role": "tool", "id": "c1", "content": '{"status": "pending"}', "error": False},
+    {"role": "tool", "id": "c2", "content": "Error: user not found", "error": True},
+    {"role": "user", "content": "Thanks."},
+]
+
+
+def test_tau_action_round_trip():
+    text = action_text("cancel", {"b": 1, "a": ["x"]})
+    assert text == 'cancel({"a": ["x"], "b": 1})'
+    assert parse_action(text) == ("cancel", {"a": ["x"], "b": 1})
+
+
+def test_tau_tool_steps_are_sequential():
+    steps = tool_steps(MSGS)
+    assert [s["action"].split("(")[0] for s in steps] == ["get_order_details", "get_user_details"]
+    assert steps[0]["prev"] == "Cancel my order #W1."             # the customer's message
+    assert steps[1]["prev"] == '{"status": "pending"}'            # parallel call: previous output
+    assert steps[1]["error"] and steps[0]["first_user"] == "Cancel my order #W1."
+
+
+def test_tau_rows_valid():
+    rows = tau_rows("m", "retail", "retail_7", 0, tool_steps(MSGS), "heldout", 0)
+    for r in rows:
+        assert not validate_row(r), validate_row(r)
+    assert rows[1]["action_prefix"] == [rows[0]["a_t"]]
+    assert rows[0]["task_type"] == "retail_7"
