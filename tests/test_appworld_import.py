@@ -139,3 +139,24 @@ def test_tau_rows_valid():
         assert not validate_row(r), validate_row(r)
     assert rows[1]["action_prefix"] == [rows[0]["a_t"]]
     assert rows[0]["task_type"] == "retail_7"
+
+
+# ---------------------------------------------------------------- WebShop importer
+
+from wm.webshop_import import clickables, episode_rows as ws_rows, goal_key, instruction, page  # noqa: E402
+
+WS_STATES = [
+    "Amazon Shopping Game\nInstruction: \ni need a usb drive, and price lower than 50.00 dollars\n[button] Search [button_]\n",
+    "Instruction:\ni need a usb drive, and price lower than 50.00 dollars\n[button] Back to Search [button_]\n"
+    "[button] B0845XPB49 [button_]\nSanDisk 32GB\n$20.58\n",
+]
+
+
+def test_webshop_parsing_and_rows():
+    assert instruction(WS_STATES[0]) == "i need a usb drive, and price lower than 50.00 dollars"
+    assert goal_key(instruction(WS_STATES[0])) == "i need a usb drive"
+    assert page(WS_STATES[1]).startswith("[button] Back to Search")
+    assert clickables(WS_STATES[1]) == ["click[back to search]", "click[b0845xpb49]"]
+    rows = ws_rows({"states": WS_STATES, "actions": ["search[usb drive]"]}, "heldout", 7, 0)
+    assert len(rows) == 1 and not validate_row(rows[0]), validate_row(rows[0])
+    assert rows[0]["task_type"] == "webshop_7" and "SanDisk" in rows[0]["feedback_next"]

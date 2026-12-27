@@ -42,6 +42,7 @@ data/buffers/*
 !data/buffers/bytesized32_games.jsonl
 !data/buffers/textworld_games.jsonl
 !data/buffers/taubench_games.jsonl
+!data/buffers/webshop_games.jsonl
 
 # Experiment outputs
 outputs/

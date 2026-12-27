@@ -9,6 +9,7 @@ dynamics; they still appear as the previous output in o_t) and held-out rows are
 
     python scripts/lowcopy_buffers.py --env appworld                      # docs/APPWORLD.md
     python scripts/lowcopy_buffers.py --env taubench --per-game 29        # docs/TAUBENCH.md
+    python scripts/lowcopy_buffers.py --env webshop --per-game 4 --heldout-per-game 1   # docs/WEBSHOP.md
 """
 import argparse
 import json
@@ -35,7 +36,7 @@ def sample_per_game(rows, per_game, rng):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--env", required=True, choices=["appworld", "taubench"])
+    p.add_argument("--env", required=True, choices=["appworld", "taubench", "webshop"])
     p.add_argument("--raw-dir", default="data/raw")
     p.add_argument("--out-train", default=None, help="default data/buffers/<env>_games.jsonl")
     p.add_argument("--out-heldout", default=None, help="default data/eval/<env>_heldout_buffer.jsonl")
