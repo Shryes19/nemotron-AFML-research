@@ -46,4 +46,6 @@ for i in 0 1 2; do python -m wm.branch_states --env appworld --data data/raw/app
 - **States:** held-out gold-run steps whose action is an app call. `wm.envs.appworld_env` replays the gold run's prefix in AppWorld's own sandbox; replay is deterministic apart from access tokens (masked).
 - **Candidates (K = 5):** the gold agent's cell plus 4 app calls that other agents ran on the same task. AppWorld actions can't be enumerated, so each row stores its candidate list (`admissible_actions`), filtered to cells that only read Python names already defined at that state (otherwise they would just raise `NameError`).
 - **Distinct outcomes:** many candidates are near-copies (the same call written by several agents). A distractor is kept only if its true output differs from every candidate kept so far, so the 5 outcomes are 5 different futures (`--max-tries`, default 20). States that can't reach 5 go to `.skipped` as `few_distinct_outcomes`.
-- After merging the shards, keep the first 4 states per scenario (each shard may write 2).
+- Each shard writes up to 2 states per scenario; we keep all of them: `cat` the shards into `data/eval/appworld_branched_states.jsonl`.
+
+**Built 27 Dec 2026:** 333 states from 56 scenarios (91 tasks), all 5 outcomes distinct in every state, no skips, replay consistent in all 37 checked states. The gold agent's own action errors in 36 states; 23% of distractors error. Candidate outcomes copy 36% of their words from the observation + action. A private copy of all files is in the project's shared folder (`data/appworld/`), not in git.
