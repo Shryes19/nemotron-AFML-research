@@ -77,7 +77,7 @@ Figure 3. Capability mix and specialist outcomes.  With final three-arm labels, 
 
 At n = 256 on the 698 pooled main-regime states, the best single arm (G) has mean regret 0.239; a leave-one-state-out capability router reaches 0.213, a non-significant gain of +0.026 (95% CI -0.030 to +0.082).  An oracle per-state router reaches 0.102, an optimistic upper bound because it chooses every favorable realization.  Thus, capability is not an adequate routing signal, although per-state uncertainty may be useful future information.
 
-Across all six budgets, G costs 0.96, 3.03, and 0.69 GPU-hours for ALFWorld, ScienceWorld, and ByteSized32, compared with F's 0.60, 1.52, and 0.70; D is cheaper (0.36, 1.10, and 0.39) but worse everywhere.  At n = 256 before evaluation, F costs 0.08/0.21/0.10 GPU-hours versus G's 0.33/1.08/0.14 for ALFWorld/ScienceWorld/ByteSized32.  G avoids training but pays for long-prompt 7B generation; when many predictions are needed, F is the cheaper of the two equally useful generalists.
+Across all six budgets, G costs 0.96, 3.03, and 0.69 GPU-hours for ALFWorld, ScienceWorld, and ByteSized32, compared with F's 0.60, 1.52, and 0.70; D is cheaper (0.26, 0.97, and 0.39) but worse everywhere.  At n = 256 before evaluation, F costs 0.08/0.21/0.10 GPU-hours versus G's 0.33/1.08/0.14 for ALFWorld/ScienceWorld/ByteSized32.  G avoids training but pays for long-prompt 7B generation; when many predictions are needed, F is the cheaper of the two equally useful generalists.
 
 ![Figure 4. Decision regret versus GPU-hours.](../../results/crossover/fig_regret_vs_gpu_hours.png)
 

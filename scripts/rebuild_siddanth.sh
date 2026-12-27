@@ -25,6 +25,8 @@ echo "== cost table"
 $PY scripts/compute_table.py --log "$SHRYES_LOG" results/compute_saanvi_gpu.jsonl results/compute_g_gpu.jsonl \
     --exclude "stage=nv_embed_encode,env=sciworld,n=3900" "stage=jepa_train,time=2026-11-12T18" \
               "stage=jepa_decoder_train" "stage=jepa_decoder_predict" \
+              "stage=jepa_predict,env=alfworld,time=2026-11-06T15:3" "stage=jepa_predict,env=alfworld,time=2026-11-06T15:4" \
+              "stage=jepa_predict,env=sciworld,time=2026-11-06T15:4" \
     --http-gpu "$GPU" --shared-to D --out results/compute/cost_table.csv
 echo "== compute crossover (RQ2)"; $PY scripts/compute_crossover.py --cost results/compute/cost_table.csv --summary results/utility/summary.csv --d-mode top1 --out-dir results/crossover > /dev/null
 echo "== RQ1 by capability";       $PY scripts/capability_regret.py --budget 256 --out-dir results/capability_regret > /dev/null

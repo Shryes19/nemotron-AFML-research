@@ -387,7 +387,7 @@ improving, the one place where the two scale differently.
 
 | GPU-hours (RTX 5070) | ALFWorld | ScienceWorld | ByteSized32 |
 |---|---|---|---|
-| D (JEPA): train + predict + judging | 0.36 | 1.10 | 0.39 |
+| D (JEPA): train + predict + judging | 0.26 | 0.97 | 0.39 |
 | F (SFT): train + predict + judging | 0.60 | 1.52 | 0.70 |
 | G (RAG): NV-Embed retrieval + generation + judging | 0.96 | 3.03 | 0.69 |
 | NV-Embed encoding for D | 0.11 | 0.42 | — |
@@ -395,11 +395,11 @@ improving, the one place where the two scale differently.
 
 Table 8: GPU-hours for all six budgets (`results/compute/cost_table.csv`; G's stages:
 retrieval 0.21 / 0.71 / 0.04 h, generation 0.74 / 2.25 / 0.61 h, judging 0.02 / 0.07 /
-0.04 h). ScienceWorld sums the test and seen sets. Pilots, the InfoNCE and decoder ablations
-and fidelity-only runs are excluded and listed there.
+0.04 h). ScienceWorld sums the test and seen sets. Pilots, the InfoNCE and decoder ablations,
+fidelity-only runs and two logged duplicate prediction runs are excluded and listed there.
 
-Cost does not rescue the specialist. D is cheaper than F (56–72% of F's GPU-hours, or
-78–100% on ALFWorld and ScienceWorld if NV-Embed encoding is charged to D alone), but the
+Cost does not rescue the specialist. D is cheaper than F (43–64% of F's GPU-hours, or
+61–91% on ALFWorld and ScienceWorld if NV-Embed encoding is charged to D alone), but the
 saving is under half an hour per environment and comes with higher regret everywhere.
 G needs no training but is the most expensive arm to run here: every prediction is a 7B
 generation over a long prompt with five examples, so it costs 1.6–2.0× F's GPU-hours on
