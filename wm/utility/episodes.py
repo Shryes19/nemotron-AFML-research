@@ -12,8 +12,11 @@ Choosers:
   random   a random candidate (lower reference)
   oracle   steps every candidate in a replay of the real env and picks the best judged outcome
            (needs the judge: --judge llm on the GPU server, or --judge overlap for dry runs)
-  A world-model arm plugs in as a PredictionChooser(predict_fn, judge) on GPU day, where
-  predict_fn(state, actions) returns one predicted next observation per action.
+  F, G     a world-model arm predicts every candidate's outcome and the judge picks (arm_players.py):
+           --chooser F --adapter outputs/sft/alfworld/budget_256/adapter
+           --chooser G --rows g_buffers/alfworld_b256.jsonl
+  Any other arm plugs in as PredictionChooser(predict_fn, judge), where predict_fn(state, actions)
+  returns one predicted next observation per action.
 
 ALFWorld leaks ~32 MB of disk per reset, so run it in chunks: --limit N plays N tasks, exits 3
 if tasks remain (resumable by task id); loop until exit 0.
@@ -121,7 +124,11 @@ def play(env, env_name: str, task_id: str, chooser, k: int = 5, max_steps: Optio
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--env", required=True, choices=["alfworld", "sciworld", "textworld"])
-    p.add_argument("--chooser", required=True, choices=["expert", "random", "oracle"])
+    p.add_argument("--chooser", required=True, choices=["expert", "random", "oracle", "F", "G"])
+    p.add_argument("--adapter", help="F: folder of the saved LoRA adapter")
+    p.add_argument("--rows", help="G: its training rows for one budget")
+    p.add_argument("--device", default="cuda", help="F: where the model runs")
+    p.add_argument("--encoder-device", default="cpu", help="G: where NV-Embed runs")
     p.add_argument("--frac", type=float, default=0.1, help="share of held-out tasks")
     p.add_argument("--k", type=int, default=5)
     p.add_argument("--seed", type=int, default=0)
@@ -130,6 +137,8 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=None, help="play at most N tasks (exit 3 if more remain)")
     p.add_argument("--out", required=True)
     args = p.parse_args(argv)
+    if (args.chooser == "F" and not args.adapter) or (args.chooser == "G" and not args.rows):
+        p.error("--chooser F needs --adapter, --chooser G needs --rows")
 
     tasks = pick_tasks(args.env, args.frac, args.seed)
     done = set()
@@ -137,7 +146,15 @@ def main(argv=None):
         done = {json.loads(l)["task_id"] for l in open(args.out, encoding="utf-8") if l.strip()}
     todo = [t for t in tasks if t not in done]
     chooser = {"expert": ExpertChooser, "random": RandomChooser}.get(args.chooser)
-    chooser = chooser() if chooser else OracleChooser(make_judge(args.judge), args.workers)
+    if chooser:
+        chooser = chooser()
+    elif args.chooser == "oracle":
+        chooser = OracleChooser(make_judge(args.judge), args.workers)
+    else:
+        from wm.utility.arm_players import f_predictor, g_predictor
+        predict = (f_predictor(args.adapter, device=args.device) if args.chooser == "F"
+                   else g_predictor(args.rows, encoder_device=args.encoder_device, workers=args.workers))
+        chooser = PredictionChooser(predict, make_judge(args.judge), args.chooser, args.workers)
     env = make_env(args.env)
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     print("%d held-out tasks selected, %d to play" % (len(tasks), len(todo)), flush=True)

@@ -138,6 +138,18 @@ python -m wm.export_buffers --env textworld --train data/raw/textworld_heldout.j
 - **Answer length** (`obs_next`, Qwen2.5 tokenizer, training buffer): median 9 tokens, 3.0% over 128, longest 242.
 - **Rebuilding games:** the same seed gives a game that plays the same, but the `.z8` file is not byte-identical.
 
+### Bigger pool per game (only for the probe-size test)
+
+`data/buffers/textworld_deep.jsonl`: 330 transitions for each of the 12 training games (206 expert, 124 random; 3,960 rows). **Never train the arms on it**: it is only for probes of 128 and 256 transitions, which need at least 288 per game.
+
+```bash
+bash scripts/collect_textworld_deep.sh      # after make_textworld_games.sh, in TextWorld's venv
+```
+
+- Each game is collected in its own run, because the collector always plays the game with the fewest rows, so one game with nothing new left would block the rest.
+- Expert episodes start with up to 8 random steps. Four games (`full_s6001`, `nav_s5002`, `open_s4001`, `open_s4002`) were still short after 300 episodes and continued with up to 25 random steps, so their later expert rows start from more unusual states.
+- 612 of the rows are also in `textworld_games.jsonl` (same game, observation and action).
+
 ## Branched states for decision utility
 
 `wm/branch_states.py` builds the file every world-model arm scores (same states, same candidates for G, F and D):
