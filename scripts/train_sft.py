@@ -62,6 +62,22 @@ ENVS = {
         "tests": {},            # held-out = JEPA's random 10% (val_rows in the rows file)
         "branched": {"bytesized32": "data/eval/bytesized32_branched_states.jsonl"},
     },
+    # Low-copy envs (docs/APPWORLD.md, docs/TAUBENCH.md): answers are up to 2,000 chars, so longer
+    # sequences and generations than the config's (answers there are ~10-15 tokens).
+    "appworld": {
+        "buffer": "data/buffers/appworld_games.jsonl",
+        "rows": "sft/rows/appworld.json",
+        "tests": {"appworld_heldout": "data/eval/appworld_heldout_buffer.jsonl"},
+        "branched": {"appworld": "data/eval/appworld_branched_states.jsonl"},
+        "max_seq_len": 2048, "max_new_tokens": 512, "micro_batch": 1, "gen_batch": 8,
+    },
+    "taubench": {
+        "buffer": "data/buffers/taubench_games.jsonl",
+        "rows": "sft/rows/taubench.json",
+        "tests": {"taubench_heldout": "data/eval/taubench_heldout_buffer.jsonl"},
+        "branched": {"taubench": "data/eval/taubench_branched_states.jsonl"},
+        "max_seq_len": 2048, "max_new_tokens": 512, "micro_batch": 1, "gen_batch": 8,
+    },
 }
 
 
@@ -112,10 +128,12 @@ def main():
         cfg["min_steps"] = args.min_steps
     seed = args.seed if args.seed is not None else int(cfg_all.get("seed", 42))
     model_name = args.model or cfg.get("model_name", "Qwen/Qwen2.5-1.5B-Instruct")
-    max_len = int(cfg.get("max_seq_len", 1024))
-    max_new = int(cfg.get("max_new_tokens", 192))
-    gen_bs = int(cfg.get("gen_batch", 32))
     E = ENVS[args.env]
+    max_len = int(E.get("max_seq_len", cfg.get("max_seq_len", 1024)))
+    max_new = int(E.get("max_new_tokens", cfg.get("max_new_tokens", 192)))
+    gen_bs = int(E.get("gen_batch", cfg.get("gen_batch", 32)))
+    if "micro_batch" in E:          # long sequences: smaller forward passes, same 16-example steps
+        cfg["micro_batch"] = E["micro_batch"]
 
     items = read_jsonl(E["buffer"])
     tok = load_tokenizer(model_name)

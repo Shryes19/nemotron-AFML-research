@@ -238,6 +238,10 @@ def main():
     p.add_argument("--epochs", type=float, default=None)
     p.add_argument("--min-steps", type=int, default=None)
     p.add_argument("--dec-steps", type=int, default=None)
+    p.add_argument("--max-short-tokens", type=int, default=None,
+                   help="encoder tokens for next obs + action (default 160; 512 for the long-answer envs)")
+    p.add_argument("--dec-max-tokens", type=int, default=None,
+                   help="decoder target / generation length (default 128; 512 for the long-answer envs)")
     p.add_argument("--dec-noise", choices=["matched", "none"], default="none")
     p.add_argument("--joint-weight", type=float, default=0.0, help="> 0: joint-decoder ablation")
     p.add_argument("--max-heldout", type=int, default=None)
@@ -324,6 +328,10 @@ def main():
         tcfg.min_steps = args.min_steps
     if args.dec_steps is not None:
         tcfg.dec_steps = args.dec_steps
+    if args.max_short_tokens is not None:     # long answers (AppWorld, tau-bench): docs/LOWCOPY_PILOT.md
+        tcfg.max_short_tokens = args.max_short_tokens
+    if args.dec_max_tokens is not None:
+        tcfg.dec_max_tokens = args.dec_max_tokens
     if args.tiny:
         mcfg = D2Config(slots=4, dim=16, proj_hidden=64, pred_width=32, pred_depth=2,
                         pred_heads=2, pool_heads=2, proj_norm=args.proj_norm, teacher_dim=t_dim)

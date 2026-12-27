@@ -24,12 +24,14 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--prompts", required=True, help="<set>_b<n>.jsonl from prepare_g_prompts.py")
     p.add_argument("--states", required=True, help="data/eval/<set>_branched_states.jsonl")
-    p.add_argument("--set", required=True, choices=["alfworld", "sciworld", "sciworld_seen", "bytesized32"])
+    p.add_argument("--set", required=True, choices=["alfworld", "sciworld", "sciworld_seen", "bytesized32", "appworld", "taubench"])
     p.add_argument("--budget", type=int, required=True, choices=[32, 64, 128, 256, 512, 1024])
     p.add_argument("--outdir", default="predictions")
     p.add_argument("--backend", choices=["vllm", "hf"], default="vllm")
     p.add_argument("--workers", type=int, default=32, help="parallel requests to the vLLM server")
     p.add_argument("--limit", type=int, default=None, help="first N states only (smoke test)")
+    p.add_argument("--max-tokens", type=int, default=128,
+                   help="new tokens per prediction (128; 512 for appworld/taubench, whose answers are long)")
     args = p.parse_args()
 
     out = Path(args.outdir).expanduser() / f"{args.set}_b{args.budget}.jsonl"
@@ -56,7 +58,7 @@ def main() -> None:
     from wm.utility.score import track  # GPU-hour log; WM_NO_COMPUTE_LOG=1 turns it off
     with track("g_generation", arm="G", env=args.set, n=args.budget):
         if args.backend == "vllm":
-            predict = safe(VLLMQwen().predict)
+            predict = safe(VLLMQwen(args.max_tokens).predict)
             with ThreadPoolExecutor(args.workers) as pool:
                 preds = list(pool.map(predict, flat))
         else:

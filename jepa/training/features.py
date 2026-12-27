@@ -48,6 +48,8 @@ def admissible_set(obs: str) -> Optional[Set[str]]:
     if not m:
         return None
     items = {a.strip().lower() for a in m.group(1).split("|") if a.strip()}
+    if not items:              # empty section (AppWorld, tau-bench): no usable list, like ByteSized32
+        return None
     if items and sum(bool(_TEMPLATE_SLOT.search(a)) for a in items) > len(items) / 2:
         return None
     return items

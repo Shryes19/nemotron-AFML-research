@@ -28,7 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for j
 from rag_arm import (CachedEncoder, HierarchicalRetriever, NVEmbedEncoder, prompt,  # noqa: E402
                      read_jsonl, relevant, transition)
 
-UNIT = {"alfworld": "task_id", "sciworld": "task_type", "sciworld_seen": "task_type", "bytesized32": "game"}
+UNIT = {"alfworld": "task_id", "sciworld": "task_type", "sciworld_seen": "task_type", "bytesized32": "game",
+        "appworld": "game", "taubench": "game"}
 
 
 def build_set(set_name, rows_by_budget, states, encoder, out_dir):

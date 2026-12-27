@@ -1,0 +1,32 @@
+# Low-copy pilot: every arm on tau-bench and AppWorld (n = 256, seed 0)
+
+**Why:** in our four games 75-85% of the next observation is already in the current observation + action, so text models (F, G) can copy it. tau-bench (43%) and AppWorld (36%) bring mostly new content each step: the setting where a JEPA world model should help. This pilot checks the pipeline end to end and gives a first number before the full runs (all budgets, 3 seeds). Environments: `docs/TAUBENCH.md`, `docs/APPWORLD.md`.
+
+**Arms** (same rows for all, fixed by old D's `train_rows` at each budget):
+
+| Arm | What | Read-out scored |
+|---|---|---|
+| G | frozen Qwen2.5-7B-AWQ + NV-Embed retrieval (5 examples) | generated text |
+| F | Qwen2.5-1.5B + LoRA | generated text |
+| D | old JEPA: frozen NV-Embed + MLP | nearest training next-state (top-1) |
+| D2-nn / D2-dec | current best D2: ModernBERT JEPA, NV-Embed teacher 1.0 + InfoNCE 1.0 | nearest next-state / light decoder (SmolLM2-135M) |
+| D2-obs_act | light decoder reading the JEPA vector + observation + action | text |
+| control-obs_act_nolatent | the same decoder, no JEPA vector | text |
+
+**Long answers.** Outputs here are up to 2,000 characters (our games: ~10-15 tokens), so every generating arm gets 512 new tokens (G `--max-tokens 512`, F `max_new_tokens` 512 with 2,048-token sequences and micro-batch 1, D2 `--max-short-tokens 512 --dec-max-tokens 512`). G's retrieved examples are still clipped at 1,500 characters each (`rag_arm.DEMO_CHARS`, unchanged so the old games' prompts stay identical). An empty `[ADMISSIBLE]` section now counts as "no usable list" (`jepa.training.features.admissible_set`), as for ByteSized32, so F's prompt says `Action allowed: unknown` instead of `no`.
+
+**Reading rule** (fixed before any score, `scripts/lowcopy_compare.py`): main JEPA read-outs D2-nn and D2-dec against F, G and D; the JEPA vector earns its place only if D2-obs_act beats the no-vector control with a 95% paired bootstrap CI excluding 0. One seed at one budget is a direction, not a claim.
+
+## Running it on the GPU box
+
+```bash
+# once: a worktree of this branch, and the AppWorld data (CPU only, ~35-45 min; fine while a GPU job runs)
+git -C ~/nemotron-shryes fetch origin shryes/low-copy-envs
+git -C ~/nemotron-shryes worktree add ~/nemotron-lowcopy origin/shryes/low-copy-envs
+cd ~/nemotron-lowcopy && nohup bash scripts/lowcopy_setup.sh > outputs/lowcopy_setup.log 2>&1 &
+# the two GPU jobs, behind whatever is queued
+echo "bash $HOME/nemotron-lowcopy/scripts/lowcopy_pilot.sh" >> ~/nemotron-shryes/outputs/gpu_queue.txt
+echo "bash $HOME/nemotron-lowcopy/scripts/lowcopy_judge.sh" >> ~/nemotron-shryes/outputs/gpu_queue.txt
+```
+
+Outputs: `outputs/lowcopy/*.log`, `results/utility_lowcopy/{summary.csv,compare.json}`. Both scripts are resumable.

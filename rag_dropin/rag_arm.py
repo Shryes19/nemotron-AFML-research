@@ -163,10 +163,11 @@ class VLLMQwen:
     The 12 GB RTX 5070 cannot hold full-precision 7B weights, so the server runs
     Qwen2.5-7B-Instruct-AWQ (the judge's model). Greedy, 128 new tokens, as in FrozenQwen.
     """
-    def __init__(self):
+    def __init__(self, max_tokens: int = 128):
         from wm.llm_client import LLMClient
         self.client = LLMClient()
+        self.max_tokens = max_tokens          # 512 for the long-answer envs (AppWorld, tau-bench)
 
     def predict(self, text: str) -> str:
-        out = self.client.chat([{"role": "user", "content": text}], temperature=0.0, max_tokens=128)
+        out = self.client.chat([{"role": "user", "content": text}], temperature=0.0, max_tokens=self.max_tokens)
         return out["text"].strip()
