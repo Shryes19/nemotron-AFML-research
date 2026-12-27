@@ -1,0 +1,5 @@
+judge,vs,set,n_states,same_best_action,mean_state_spearman,pooled_spearman
+llama,qwen,alfworld,193,0.5959,0.6611,0.6021
+llama,qwen,sciworld,182,0.6538,0.7742,0.6361
+llama,qwen,sciworld_seen,323,0.6378,0.707,0.5867
+llama,qwen,bytesized32,328,0.6433,0.7551,0.6638

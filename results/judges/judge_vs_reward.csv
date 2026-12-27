@@ -1,0 +1,9 @@
+judge,set,env,n_states,n_pairs,agreement
+qwen,alfworld,alfworld,6,24,0.8542
+llama,alfworld,alfworld,6,24,0.9792
+qwen,sciworld,sciworld,106,510,0.7392
+llama,sciworld,sciworld,106,510,0.7912
+qwen,sciworld_seen,sciworld,168,802,0.7394
+llama,sciworld_seen,sciworld,168,802,0.7475
+qwen,bytesized32,bytesized32,45,184,0.7935
+llama,bytesized32,bytesized32,45,184,0.8696
