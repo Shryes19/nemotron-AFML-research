@@ -2,6 +2,7 @@
 # G/F extra seeds + size controls. Each sub-command is ONE GPU-queue job (or a CPU check).
 # Run from a worktree of shryes/gf-seeds-size that has .venv-sft, data/ and sft/rows/ (see `check`).
 #
+#   bash scripts/gf_jobs.sh setup        CPU: link .venv-sft and sft/rows from $SRC (default ~/nemotron-shryes)
 #   bash scripts/gf_jobs.sh check        CPU: list what the jobs need and what is missing
 #   bash scripts/gf_jobs.sh smoke        GPU ~15 min: big F (7B, 4-bit) on 8 rows: memory + s/step
 #   bash scripts/gf_jobs.sh fseeds       GPU ~20 h: arm F seeds 43, 44 (3 games x 6 budgets)
@@ -54,6 +55,13 @@ sft() {   # arm env seed out [extra args]
 }
 
 case ${1:-} in
+setup)
+    SRC=${SRC:-$HOME/nemotron-shryes}
+    [ -e .venv-sft ] || ln -s "$SRC/.venv-sft" .venv-sft
+    for e in bytesized32 alfworld sciworld; do
+        [ -e "sft/rows/$e.json" ] || { mkdir -p sft/rows; ln -s "$SRC/sft/rows/$e.json" "sft/rows/$e.json"; }
+    done
+    exec bash "$0" check ;;
 check)
     ok=1
     miss() { echo "MISSING: $*"; ok=0; }
