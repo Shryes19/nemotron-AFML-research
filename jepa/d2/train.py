@@ -54,6 +54,11 @@ class TrainConfig:
     sigreg_weight: float = 0.03   # sweep {0.015, 0.03, 0.06}
     use_views: bool = True
     joint_decoder_weight: float = 0.0   # > 0 only for the joint ablation
+    # D2 v2 (24 Dec): distil the frozen NV-Embed space (old D's encoder) into the trainable one.
+    # Cosine loss between teacher_head(Z) and the cached NV-Embed vector of the same text, for
+    # the true next obs, the predicted next obs and (teacher_obs) the current obs. Budget rows only.
+    teacher_weight: float = 0.0
+    teacher_obs: bool = True
     # decoder stage
     dec_steps: int = 2000         # overnight 2: 2000 > 1000 > 300 at n = 1024, no change at 256
                                   # (train_d2.py uses 300 for n <= 256 unless --dec-steps is given)
@@ -62,6 +67,15 @@ class TrainConfig:
     dec_batch_size: int = 32
     dec_max_tokens: int = 128
     dec_noise: str = "none"       # "matched" | "none"; overnight 22 Dec: matched did not help
+    # D2 v2: what the decoder is trained on. "true": encoder(next obs) (original); "pred": the
+    # predictor's output for the budget rows (what it reads at test time); "mix": 50/50 per batch.
+    dec_input: str = "true"
+    # D2 v2: retrieval-augmented decoder. The decoder also reads the text of the nearest budget
+    # next-state (chosen by the latent, never the observation) and learns to edit it, so it can
+    # go past the lookup's reach ceiling. Training uses the nearest OTHER budget row.
+    dec_retrieve: bool = False
+    # 26 Dec: decoders that also read the current observation (DEC_READS below)
+    dec_ctx_tokens: int = 1024
     seed: int = 0
 
     def to_dict(self) -> dict:
@@ -129,7 +143,9 @@ def info_nce(pred: torch.Tensor, target: torch.Tensor, target_texts: list[str],
 
 def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[dict], step: int,
               cfg: TrainConfig, rng: random.Random, device: str,
-              decoder: SlotDecoder | None = None, dec_tok=None) -> tuple[torch.Tensor, dict]:
+              decoder: SlotDecoder | None = None, dec_tok=None,
+              rows: list[int] | None = None, teacher: dict | None = None
+              ) -> tuple[torch.Tensor, dict]:
     obs = [t["obs"] for t in rows_items]
     acts = [t["action"] for t in rows_items]
     nxt = [t["obs_next"] for t in rows_items]
@@ -156,6 +172,7 @@ def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[di
               if cfg.contrastive_kind == "triplet"
               else (lambda p: info_nce(p, z_next.float(), nxt, cfg.contrastive_temp)))
         nce = sum(fn(p) for p in preds) / len(preds)
+    z_preds = preds
     # guard input: [B, T*K, d] with T = (obs, view, next obs)
     t = h_rows.size(0) // b
     if cfg.guard_pool_slots:
@@ -173,6 +190,19 @@ def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[di
     if nce is not None:
         loss = loss + cfg.contrastive_weight * nce
         metrics["nce_loss"] = nce.detach()
+    if teacher is not None and cfg.teacher_weight > 0:
+        if rows is None:
+            raise ValueError("teacher loss needs the batch's buffer row ids")
+        idx = torch.as_tensor(rows, device=device)
+        t_next = teacher["next"][idx]
+        def miss(z, t):   # 1 - cosine in the teacher space, batch mean
+            return (1 - (model.to_teacher(z) * t).sum(-1)).mean()
+        parts = [miss(z_next, t_next)] + [miss(zp, t_next) for zp in z_preds]
+        if cfg.teacher_obs and teacher.get("obs") is not None:
+            parts.append(miss(sources[0], teacher["obs"][idx]))
+        t_loss = sum(parts) / len(parts)
+        loss = loss + cfg.teacher_weight * t_loss
+        metrics["teacher_loss"] = t_loss.detach()
     if decoder is not None and cfg.joint_decoder_weight > 0:
         tids, tmask = tokenize(dec_tok, [t + (dec_tok.eos_token or "") for t in nxt],
                                cfg.dec_max_tokens, device)
@@ -185,7 +215,7 @@ def jepa_loss(model: D2Model, guard: CollapseGuard, enc_tok, rows_items: list[di
 
 def train_jepa(model: D2Model, enc_tok, view: BudgetView, cfg: TrainConfig, device: str,
                log=print, decoder: SlotDecoder | None = None, dec_tok=None,
-               eval_fn=None, eval_every: int = 0) -> list[dict]:
+               eval_fn=None, eval_every: int = 0, teacher: dict | None = None) -> list[dict]:
     """eval_fn(model) -> dict is called every `eval_every` steps and at the end (pilot mode)."""
     torch.manual_seed(cfg.seed)
     rng = random.Random(cfg.seed)
@@ -206,9 +236,10 @@ def train_jepa(model: D2Model, enc_tok, view: BudgetView, cfg: TrainConfig, devi
         scale = cosine_schedule(step, total, cfg.warmup_frac)
         for g, lr in zip(opt.param_groups, base):
             g["lr"] = lr * scale
-        items = [view.get(r) for r in next(stream)]
+        batch_rows = next(stream)
+        items = [view.get(r) for r in batch_rows]
         loss, metrics = jepa_loss(model, guard, enc_tok, items, step, cfg, rng, device,
-                                  decoder, dec_tok)
+                                  decoder, dec_tok, rows=batch_rows, teacher=teacher)
         if not torch.isfinite(loss):
             raise FloatingPointError(f"non-finite loss at step {step}")
         opt.zero_grad(set_to_none=True)
@@ -268,13 +299,36 @@ def measure_c_res(model: D2Model, enc_tok, tune_items: list[dict], cfg: TrainCon
 
 
 def train_decoder(decoder: SlotDecoder, model: D2Model, enc_tok, dec_tok, view: BudgetView,
-                  cfg: TrainConfig, device: str, sigma: float, log=print) -> list[dict]:
-    """Stage 2: decoder learns text from the TRUE (detached) next-state slots + noise."""
+                  cfg: TrainConfig, device: str, sigma: float, log=print,
+                  reads: str = "latent") -> list[dict]:
+    """Stage 2: decoder learns text from frozen-JEPA next-state slots (+ noise).
+
+    reads: what the decoder sees, a key of DEC_READS. "latent" (default) is the original D2.
+
+    cfg.dec_input picks the slots: "true" = encoder(next obs) (original D2), "pred" = the
+    predictor's output for the budget rows (what the decoder reads at test time), "mix" = either,
+    50/50 per batch. With cfg.dec_retrieve the decoder also reads the text of the nearest OTHER
+    budget next-state (by cosine to the same slots it reads), as at test time."""
     torch.manual_seed(cfg.seed)
+    rng = random.Random(cfg.seed + 2)
     decoder.sigma = sigma if cfg.dec_noise == "matched" else 0.0
     rows = view.rows
-    texts = [view.get(r)["obs_next"] for r in rows]
-    z_all = encode_next(model, enc_tok, texts, cfg, device)          # frozen JEPA
+    items = [view.get(r) for r in rows]
+    texts = [t["obs_next"] for t in items]
+    use_latent, use_obs, use_act = DEC_READS[reads]
+    if use_obs and cfg.dec_retrieve:
+        raise ValueError("dec_retrieve and an observation-reading decoder cannot be combined")
+    if cfg.dec_input not in ("true", "pred", "mix"):
+        raise ValueError(f"unknown dec_input {cfg.dec_input}")
+    z_true = encode_next(model, enc_tok, texts, cfg, device)          # frozen JEPA
+    sources = {}
+    if cfg.dec_input in ("true", "mix"):
+        sources["true"] = z_true
+    if cfg.dec_input in ("pred", "mix"):
+        sources["pred"] = predict_next(model, enc_tok, [t["obs"] for t in items],
+                                       [t["action"] for t in items], cfg, device)
+    neighbours = ({k: nearest_index(z, z_true, exclude_self=True) for k, z in sources.items()}
+                  if cfg.dec_retrieve else None)
     opt = torch.optim.AdamW([{"params": decoder.lm.parameters(), "lr": cfg.dec_lr},
                              {"params": decoder.to_prefix.parameters(), "lr": cfg.dec_lr_prefix}],
                             weight_decay=0.0)
@@ -284,43 +338,123 @@ def train_decoder(decoder: SlotDecoder, model: D2Model, enc_tok, dec_tok, view: 
     eos = dec_tok.eos_token or ""
     history = []
     decoder.train()
+    keys = sorted(sources)
     for step in range(cfg.dec_steps):
         scale = cosine_schedule(step, cfg.dec_steps, cfg.warmup_frac)
         for g, lr in zip(opt.param_groups, base):
             g["lr"] = lr * scale
-        batch = next(stream)
-        z = z_all[[index[r] for r in batch]]
-        tids, tmask = tokenize(dec_tok, [texts[index[r]] + eos for r in batch],
-                               cfg.dec_max_tokens, device)
+        batch = [index[r] for r in next(stream)]
+        key = keys[0] if len(keys) == 1 else rng.choice(keys)
+        z = sources[key][batch]
+        if not use_latent:
+            z = torch.zeros_like(z)
+        tids, tmask = tokenize(dec_tok, [texts[i] + eos for i in batch], cfg.dec_max_tokens, device)
+        ctx_ids = ctx_mask = None
+        if neighbours is not None:
+            ctx_ids, ctx_mask = context_tokens(
+                dec_tok, [texts[int(neighbours[key][i])] for i in batch], cfg, device)
+        elif use_obs:
+            ctx_ids, ctx_mask = obs_tokens(dec_tok, [items[i]["obs"] for i in batch],
+                                           [items[i]["action"] for i in batch] if use_act else None,
+                                           cfg, device)
         with autocast(device):
-            loss = decoder(z, tids, tmask)
+            loss = decoder(z, tids, tmask, ctx_ids, ctx_mask)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(decoder.parameters(), cfg.grad_clip)
         opt.step()
-        history.append({"step": step, "loss": float(loss.detach())})
+        history.append({"step": step, "loss": float(loss.detach()), "input": key})
         if step % max(1, cfg.dec_steps // 10) == 0 or step == cfg.dec_steps - 1:
             log(f"decoder step {step}/{cfg.dec_steps} loss {float(loss.detach()):.4f} sigma {decoder.sigma:.3f}")
     return history
 
 
+CTX_SEP = "\n=> next:\n"
+
+# Decoder inputs: (predicted latent, current observation text, action text).
+# "obs" is the D2 arm of interest: the action reaches the decoder only through the latent.
+# "obs_act_nolatent" is the control: the same small LM without JEPA. JEPA earns its place only if a
+# version with the latent beats it.
+DEC_READS = {"latent": (True, False, False), "obs": (True, True, False),
+             "obs_act": (True, True, True), "obs_act_nolatent": (False, True, True)}
+
+
+def obs_tokens(dec_tok, obs: list[str], actions: list[str] | None, cfg: TrainConfig, device: str):
+    """LEFT-padded ids of: observation (cut at dec_ctx_tokens), optional action, separator.
+    Only the observation is ever cut, so the action and the separator always survive."""
+    rows = []
+    for i, o in enumerate(obs):
+        tail = (f"\n[ACTION] {actions[i]}" if actions is not None else "") + CTX_SEP
+        parts = []
+        for text, limit in ((o, cfg.dec_ctx_tokens), (tail, cfg.max_short_tokens)):
+            ids, mask = tokenize(dec_tok, [text], limit, device)
+            parts.append(ids[0][mask[0].bool()])
+        rows.append(torch.cat(parts))
+    width = max(len(r) for r in rows)
+    ids = torch.zeros(len(rows), width, dtype=torch.long, device=device)
+    mask = torch.zeros_like(ids)
+    for i, r in enumerate(rows):
+        ids[i, width - len(r):] = r
+        mask[i, width - len(r):] = 1
+    return ids, mask
+
+
+def context_tokens(dec_tok, ctx_texts: list[str], cfg: TrainConfig, device: str):
+    """Tokenise retrieved texts (+ separator), then LEFT-align the padding, so the context
+    always ends right before the target / the first generated token."""
+    ids, mask = tokenize(dec_tok, [t + CTX_SEP for t in ctx_texts], cfg.dec_max_tokens, device)
+    pads = (mask == 0).sum(1)
+    for i in range(ids.size(0)):
+        if int(pads[i]):
+            ids[i] = torch.roll(ids[i], int(pads[i]))
+            mask[i] = torch.roll(mask[i], int(pads[i]))
+    return ids, mask
+
+
 @torch.no_grad()
 def decode(decoder: SlotDecoder, dec_tok, z: torch.Tensor, cfg: TrainConfig,
-           chunk: int = 32) -> list[str]:
+           chunk: int = 32, ctx_texts: list[str] | None = None, reads: str = "latent",
+           obs: list[str] | None = None, actions: list[str] | None = None) -> list[str]:
+    """Greedy text for each predicted latent. `reads` must match how the decoder was trained;
+    obs (and actions) are needed for the versions that read them."""
+    use_latent, use_obs, use_act = DEC_READS[reads]
+    if (use_obs and obs is None) or (use_act and actions is None):
+        raise ValueError(f"decoder '{reads}' needs the observation" + (" and action" if use_act else ""))
+    if not use_latent:
+        z = torch.zeros_like(z)
     decoder.eval()
     texts = []
+    device = z.device
     for i in range(0, z.size(0), chunk):
-        for ids in decoder.generate(z[i:i + chunk], dec_tok.eos_token_id, cfg.dec_max_tokens):
+        ctx_ids = ctx_mask = None
+        if ctx_texts is not None:
+            ctx_ids, ctx_mask = context_tokens(dec_tok, ctx_texts[i:i + chunk], cfg, device)
+        elif use_obs:
+            ctx_ids, ctx_mask = obs_tokens(dec_tok, obs[i:i + chunk],
+                                           actions[i:i + chunk] if use_act else None, cfg, device)
+        for ids in decoder.generate(z[i:i + chunk], dec_tok.eos_token_id, cfg.dec_max_tokens,
+                                    ctx_ids, ctx_mask):
             texts.append(dec_tok.decode(ids, skip_special_tokens=True).strip())
     return texts
 
 
-def nearest_neighbour(z_hat: torch.Tensor, z_bank: torch.Tensor, bank_texts: list[str]) -> list[str]:
-    """Zero-parameter decoder (old D's): closest budget next-state by cosine over flat slots."""
+def nearest_index(z_hat: torch.Tensor, z_bank: torch.Tensor, exclude_self: bool = False,
+                  k: int = 1) -> torch.Tensor:
+    """Index of the closest bank row(s) by cosine over flat vectors. exclude_self (z_hat and
+    z_bank index the same rows) skips row i for query i."""
     a = torch.nn.functional.normalize(z_hat.reshape(z_hat.size(0), -1).float(), dim=-1)
     b = torch.nn.functional.normalize(z_bank.reshape(z_bank.size(0), -1).float(), dim=-1)
-    return [bank_texts[int(i)] for i in (a @ b.T).argmax(-1)]
+    sims = a @ b.T
+    if exclude_self:
+        sims.fill_diagonal_(-float("inf"))
+    return sims.argmax(-1) if k == 1 else sims.topk(k, dim=-1).indices
 
 
-__all__ = ["TrainConfig", "train_jepa", "train_decoder", "measure_c_res", "matched_sigma",
-           "predict_next", "encode_next", "decode", "nearest_neighbour"]
+def nearest_neighbour(z_hat: torch.Tensor, z_bank: torch.Tensor, bank_texts: list[str]) -> list[str]:
+    """Zero-parameter decoder (old D's): closest budget next-state by cosine over flat slots."""
+    return [bank_texts[int(i)] for i in nearest_index(z_hat, z_bank)]
+
+
+__all__ = ["DEC_READS", "TrainConfig", "train_jepa", "train_decoder", "measure_c_res", "matched_sigma",
+           "predict_next", "encode_next", "decode", "nearest_neighbour", "nearest_index",
+           "context_tokens"]
