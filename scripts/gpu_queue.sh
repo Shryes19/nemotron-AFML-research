@@ -38,6 +38,7 @@ open(path, "w").write("\n".join(lines) + ("\n" if lines else ""))
 PY
     echo "$(date '+%F %T') START  $job" >> "$LOG"
     bash -c "$job"
-    echo "$(date '+%F %T') END (exit $?)  $job" >> "$LOG"
+    rc=$?   # save before $(date) below resets $?
+    echo "$(date '+%F %T') END (exit $rc)  $job" >> "$LOG"
 done
 echo "$(date '+%F %T') queue empty for 24 h; runner stopped" >> "$LOG"
