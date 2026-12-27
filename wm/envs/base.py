@@ -79,4 +79,7 @@ def make_env(name: str) -> TextEnv:
     if name == "taubench":
         from wm.envs.tau_env import TauEnv
         return TauEnv()
+    if name == "webshop":
+        from wm.envs.webshop_env import WebShopEnv
+        return WebShopEnv()
     raise ValueError("unknown env: %s" % name)

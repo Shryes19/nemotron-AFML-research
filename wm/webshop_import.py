@@ -116,6 +116,7 @@ def main(argv=None) -> int:
     for i, g in enumerate(goals):
         idx.setdefault(g.strip().lower(), i)
     train, held, missing = [], [], 0
+    index: Dict[str, Dict] = {}                 # held-out goal -> its (first) demo, for wm.envs.webshop_env
     counters = {"train": 0, "heldout": 0}
     with open(args.trajs) as f:
         for line in f:
@@ -126,6 +127,11 @@ def main(argv=None) -> int:
                 continue
             split = "heldout" if gi < 500 else "train"
             rows = episode_rows(traj, split, gi, counters[split], args.cap)
+            if split == "heldout":
+                task = "webshop_%d" % gi
+                if task in index:
+                    continue                    # one demo per held-out goal (the gold run)
+                index[task] = {"goal": instruction(traj["states"][0]), "actions": [r["a_t"] for r in rows]}
             counters[split] += 1
             (held if split == "heldout" else train).extend(rows)
     os.makedirs(args.out_dir, exist_ok=True)
@@ -133,6 +139,8 @@ def main(argv=None) -> int:
         with open(os.path.join(args.out_dir, name), "w", encoding="utf-8") as f:
             for r in rows:
                 f.write(json.dumps(r) + "\n")
+    with open(os.path.join(args.out_dir, "webshop_index.json"), "w") as f:
+        json.dump(index, f)
     print("train %d rows (%d demos), heldout %d rows (%d demos), %d demos without a known goal left out"
           % (len(train), counters["train"], len(held), counters["heldout"], missing))
     return 0

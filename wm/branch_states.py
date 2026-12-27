@@ -62,7 +62,7 @@ NOOP_ACTIONS = {
     "textworld": frozenset({"look", "inventory"}),
 }
 # Envs whose rows carry their own candidate actions instead of a live admissible list.
-STORED_CANDIDATES = {"appworld", "taubench"}
+STORED_CANDIDATES = {"appworld", "taubench", "webshop"}
 
 
 def candidate_pool(expert: Optional[str], admissible: List[str], noop=frozenset()) -> List[str]:
@@ -144,7 +144,7 @@ def step_true(env, env_name: str, row: Dict, action: str, cache: TrueNextCache, 
 # Envs whose candidate lists hold many near-copies (AppWorld: the same API call written by several
 # agents). There, a distractor is kept only if its true outcome differs from every candidate kept
 # so far (the gold first), so the k outcomes are k different futures.
-DISTINCT_OUTCOMES = {"appworld", "taubench"}
+DISTINCT_OUTCOMES = {"appworld", "taubench", "webshop"}
 
 
 def choose_distinct(env, env_name: str, row: Dict, expert: str, k: int, rng: random.Random,
@@ -168,7 +168,7 @@ def choose_distinct(env, env_name: str, row: Dict, expert: str, k: int, rng: ran
 
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--env", required=True, choices=["alfworld", "sciworld", "textworld", "appworld", "taubench"])
+    p.add_argument("--env", required=True, choices=["alfworld", "sciworld", "textworld", "appworld", "taubench", "webshop"])
     p.add_argument("--data", required=True, help="held-out transitions (.jsonl / .jsonl.gz)")
     p.add_argument("--out", required=True)
     p.add_argument("--k", type=int, default=5)

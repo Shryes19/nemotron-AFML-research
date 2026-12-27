@@ -13,8 +13,8 @@ python scripts/lowcopy_buffers.py --env webshop --per-game 4 --heldout-per-game 
 
 - `o_t`: `[GOAL]` = instruction, `[FEEDBACK]` = the page (capped at 2,000 chars; 17% are longer, mostly result lists and product pages), `[ADMISSIBLE]` = the page's buttons as `click[...]` actions. `a_t` = the human's `search[...]` / `click[...]`.
 - **Split** = WebShop's own goal split: goals 0-499 are test -> `heldout`, the rest -> `train`. 408 demonstrations whose goal is not in `human_goals.json` are left out. **Game unit = goal.**
-- Rows: train 6,726 (789 demos), heldout 3,364 (374 demos). Buffers: `data/buffers/webshop_games.jsonl` 2,758 rows from 760 goals (copy rate 66%), `data/eval/webshop_heldout_buffer.jsonl` 351 rows from 351 goals (65%).
+- Rows: train 6,726 (789 demos), heldout 3,249 (351 demos: the first demo of each held-out goal, also written to `data/raw/webshop_index.json` as the gold run). Buffers: `data/buffers/webshop_games.jsonl` 2,758 rows from 760 goals (copy rate 66%), `data/eval/webshop_heldout_buffer.jsonl` 351 rows, one per held-out goal.
 
-## Branched states: not built yet
+## Branched states (built on the GPU box)
 
-They need WebShop's own server (full product file and its search index from Google Drive, Java for pyserini), so they will be built on the GPU box. Each human-demo state replays its action prefix in the server; candidates are the page's other buttons (and other searches), kept only with distinct outcomes, as for AppWorld and tau-bench.
+They need WebShop's own server: the full product file and its search index (Google Drive, Java 11 for pyserini). `scripts/webshop_setup.sh` installs it CPU-only (Python 3.8 venv, user-space JDK), checks that replaying demos reproduces their pages (`scripts/webshop_replay_check.py`), then runs `wm.branch_states --env webshop --max-per-type 1` (one state per held-out goal). `wm.envs.webshop_env` replays the demo's prefix in the server; candidates are the page's other buttons, kept only with distinct outcomes, as for AppWorld and tau-bench.
