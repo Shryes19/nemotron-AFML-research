@@ -4,7 +4,7 @@ sft/model.py
 The model side of the SFT arm (F): Qwen2.5-1.5B-Instruct + LoRA.
 
     tokenize_example()   prompt ids + answer ids (loss only on the answer)
-    load_lora_model()    base model in bf16 + a fresh LoRA adapter
+    load_lora_model()    base model in bf16 (or 4-bit NF4, cfg load_in_4bit) + a fresh LoRA adapter
     train_lora()         short supervised run, next-token loss on the answer tokens
     generate()           batched greedy answers
 
@@ -95,6 +95,10 @@ def load_lora_model(model_name: str, cfg: Dict, device: str, seed: int = 42):
     kw = {}
     if cfg.get("attn_implementation"):    # "eager" | "sdpa" (default: transformers' choice)
         kw["attn_implementation"] = cfg["attn_implementation"]
+    four_bit = bool(cfg.get("load_in_4bit")) and device.startswith("cuda")
+    if four_bit:                          # big-F size control: QLoRA (Dettmers et al. 2023)
+        kw["quantization_config"] = qlora_config(dtype)
+        kw["device_map"] = {"": device}   # 4-bit weights are placed on load, never moved
     try:
         model = AutoModelForCausalLM.from_pretrained(model_name, dtype=dtype, **kw)
     except TypeError:                     # older transformers
@@ -110,7 +114,24 @@ def load_lora_model(model_name: str, cfg: Dict, device: str, seed: int = 42):
     if cfg.get("gradient_checkpointing", True):     # saves activation memory (12 GB card)
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         model.enable_input_require_grads()
-    return model.to(device)
+    return model if four_bit else model.to(device)
+
+
+def qlora_config(dtype):
+    """QLoRA's recipe: 4-bit NF4 weights, double quantization, bf16 compute.
+
+    We do NOT call peft's prepare_model_for_kbit_training: it casts the embeddings and the
+    LM head to fp32, which for Qwen2.5-7B (152k vocabulary x 3584) adds ~4 GB and does not
+    fit the 12 GB RTX 5070. Gradient checkpointing and input grads are set as for arm F.
+    """
+    try:
+        import bitsandbytes  # noqa: F401
+    except ImportError as e:
+        raise SystemExit("load_in_4bit needs bitsandbytes in this venv: "
+                         "pip install 'bitsandbytes>=0.45'") from e
+    from transformers import BitsAndBytesConfig
+    return BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
+                              bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=dtype)
 
 
 def n_trainable(model) -> int:

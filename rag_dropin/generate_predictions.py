@@ -30,6 +30,7 @@ def main() -> None:
     p.add_argument("--backend", choices=["vllm", "hf"], default="vllm")
     p.add_argument("--workers", type=int, default=32, help="parallel requests to the vLLM server")
     p.add_argument("--limit", type=int, default=None, help="first N states only (smoke test)")
+    p.add_argument("--arm", default="G", help="arm name in the output (e.g. G_s43, G1.5B); the LLM is LLM_MODEL")
     args = p.parse_args()
 
     out = Path(args.outdir).expanduser() / f"{args.set}_b{args.budget}.jsonl"
@@ -54,7 +55,7 @@ def main() -> None:
         return run
 
     from wm.utility.score import track  # GPU-hour log; WM_NO_COMPUTE_LOG=1 turns it off
-    with track("g_generation", arm="G", env=args.set, n=args.budget):
+    with track("g_generation", arm=args.arm, env=args.set, n=args.budget):
         if args.backend == "vllm":
             predict = safe(VLLMQwen().predict)
             with ThreadPoolExecutor(args.workers) as pool:
@@ -71,10 +72,10 @@ def main() -> None:
     it = iter(preds)
     with tmp.open("w", encoding="utf-8") as handle:
         for c in cached:
-            handle.write(json.dumps({"id": c["id"], "arm": "G", "budget": args.budget, "actions": c["actions"],
+            handle.write(json.dumps({"id": c["id"], "arm": args.arm, "budget": args.budget, "actions": c["actions"],
                                      "pred_next": [next(it) for _ in c["actions"]]}) + "\n")
     tmp.replace(out)
-    print(f"[G] {out}: {len(cached)} states, {len(flat)} predictions, {len(failed)} failed"
+    print(f"[{args.arm}] {out}: {len(cached)} states, {len(flat)} predictions, {len(failed)} failed"
           + (f" (first: {failed[0]})" if failed else ""))
 
 
