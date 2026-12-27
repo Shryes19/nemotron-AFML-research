@@ -17,8 +17,10 @@ export PATH=$HOME/.local/bin:$PATH
 command -v uv > /dev/null || { echo "needs uv (https://astral.sh/uv)"; exit 1; }
 [ -x "$VENV/bin/python" ] || uv venv -q -p 3.8 "$VENV"
 export VIRTUAL_ENV=$VENV UV_INDEX_STRATEGY=unsafe-best-match; PIP="uv pip"
-$PIP install -q -r "$WS/requirements.txt" "torch==1.11.0" "werkzeug<3" --extra-index-url https://download.pytorch.org/whl/cpu
-$PIP install -q faiss-cpu "https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.3.0/en_core_web_lg-3.3.0-py3-none-any.whl"
+$PIP install -q -r "$WS/requirements.txt" "torch==1.11.0" "werkzeug<3" "typing-extensions<4.6" --extra-index-url https://download.pytorch.org/whl/cpu
+$PIP install -q faiss-cpu \
+    "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.3.0/en_core_web_sm-3.3.0-py3-none-any.whl" \
+    "https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.3.0/en_core_web_lg-3.3.0-py3-none-any.whl"
 
 if ! java -version 2>&1 | grep -q '"11\.'; then
     if [ ! -x "$JDK/bin/java" ]; then
