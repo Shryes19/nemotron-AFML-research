@@ -41,6 +41,7 @@ data/buffers/*
 !data/buffers/sciworld_train.jsonl.gz
 !data/buffers/bytesized32_games.jsonl
 !data/buffers/textworld_games.jsonl
+!data/buffers/taubench_games.jsonl
 
 # Experiment outputs
 outputs/
