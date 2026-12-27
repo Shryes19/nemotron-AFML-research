@@ -52,6 +52,10 @@ class WebShopEnv(TextEnv):
 
     def reset(self, task_id: str) -> StepResult:
         self._task_id, self._prefix = task_id, []
+        # WebShop's server gives each new session a random goal and prints that goal's instruction
+        # on every page it renders (option and back-to-search pages showed another task's goal);
+        # its own hook pins the instruction to ours for the whole session
+        self._env.server.assigned_instruction_text = self.goal()
         ob, _ = self._env.reset(session=uuid.uuid4().hex[:10], instruction_text=self.goal())
         return self._result(ob)
 

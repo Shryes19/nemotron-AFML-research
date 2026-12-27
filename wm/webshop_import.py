@@ -31,7 +31,8 @@ ENV = "webshop"
 ENV_VERSION = "webshop@il_trajs_finalized_images"
 INSTR_RE = re.compile(r"Instruction:\s*\n(.*?)\n", re.S)
 BUTTON_RE = re.compile(r"\[button\]\s*(.*?)\s*\[button_\]")
-HEADER_RE = re.compile(r"(?s)^(?:Amazon Shopping Game\s*\n)?Instruction:\s*\n.*?\n")
+# demos start "Amazon Shopping Game", WebShop's own server "WebShop"
+HEADER_RE = re.compile(r"(?s)^(?:(?:Amazon Shopping Game|WebShop)\s*\n)?Instruction:\s*\n.*?\n")
 
 
 def instruction(state: str) -> str:
