@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Low-copy full runs (docs/LOWCOPY_PILOT.md): every arm on tau-bench, AppWorld and WebShop at all
+# budgets, 3 seeds (D2 seeds 0-2, F seeds 42-44; old D and G have one seed, as in the paper).
+# One GPU-queue job, after the pilot's two jobs. Training first (seed 0 for every budget, then
+# seeds 1 and 2), then one judge pass per budget and seed. Resumable: finished steps are skipped,
+# and the pilot's n = 256 seed-0 outputs are reused.
+#
+#   echo "bash $HOME/nemotron-lowcopy/scripts/lowcopy_full.sh" >> ~/nemotron-shryes/outputs/gpu_queue.txt
+#
+# Scores: results/utility_lowcopy_full/b<n>_s<seed>/ (n = 256 seed 0 stays in results/utility_lowcopy).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+BUDGETS=${BUDGETS:-"32 64 128 256 512 1024"}
+SEEDS=${SEEDS:-"0 1 2"}
+for seed in $SEEDS; do for b in $BUDGETS; do
+    echo "== train n = $b seed $seed ($(date '+%F %T'))"
+    B=$b SEED=$seed bash scripts/lowcopy_pilot.sh
+done; done
+for seed in $SEEDS; do for b in $BUDGETS; do
+    echo "== judge n = $b seed $seed ($(date '+%F %T'))"
+    B=$b SEED=$seed bash scripts/lowcopy_judge.sh
+done; done
+echo "== low-copy full runs done ($(date '+%F %T'))"

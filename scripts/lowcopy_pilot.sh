@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Low-copy pilot, GPU part (docs/LOWCOPY_PILOT.md): every arm on tau-bench and AppWorld at n = 256,
-# seed 0, in the order each arm needs the previous one's outputs. One GPU-queue job; the judge
+# Low-copy pilot, GPU part (docs/LOWCOPY_PILOT.md): every arm on tau-bench, AppWorld and WebShop at
+# n = 256, seed 0 (B= and SEED= for other budgets and seeds; scripts/lowcopy_full.sh loops them), in the order each arm needs the previous one's outputs. One GPU-queue job; the judge
 # part is scripts/lowcopy_judge.sh (a second job). Resumable: finished steps are skipped.
 #
 #   echo "bash $HOME/nemotron-lowcopy/scripts/lowcopy_pilot.sh" >> ~/nemotron-shryes/outputs/gpu_queue.txt
@@ -19,6 +19,10 @@ ENC_PY=${ENC_PY:-$HOME/nemotron-AFML-research/.venv-enc/bin/python}
 SFT_PY=${SFT_PY:-$HOME/nemotron-shryes/.venv-sft/bin/python}
 ENVS=${ENVS:-"taubench appworld webshop"}
 B=${B:-256}
+SEED=${SEED:-0}                   # 0, 1, 2: D2 seed = SEED, F seed = 42 + SEED (F's paper seed is 42)
+FSEED=$((42 + SEED))
+if [ "$SEED" = 0 ]; then FOUT=""; FPRED=outputs/sft_candidates
+else FOUT=_s$FSEED; FPRED=outputs/sft_candidates_s$FSEED; fi
 LOG=outputs/lowcopy; mkdir -p "$LOG" outputs/jepa_candidates g_buffers g_prompts sft/rows
 export PYTHONUNBUFFERED=1
 
@@ -44,16 +48,16 @@ for env in $ENVS; do
     [ -s "g_prompts/${env}_b$B.jsonl" ] || "$ENC_PY" rag_dropin/prepare_g_prompts.py --rows g_buffers \
         --out-dir g_prompts --sets "$env" --budgets "$B" > "$LOG/${env}_gprompts.log" 2>&1
 
-    echo "== $env: 4 F"
-    [ -s "outputs/sft/$env/budget_$B/done.json" ] || "$SFT_PY" scripts/train_sft.py --env "$env" --budgets "$B" \
-        > "$LOG/${env}_sft.log" 2>&1
+    echo "== $env: 4 F (seed $FSEED, n = $B)"
+    [ -s "outputs/sft/$env$FOUT/budget_$B/done.json" ] || "$SFT_PY" scripts/train_sft.py --env "$env" --budgets "$B" \
+        --seed "$FSEED" --out "outputs/sft/$env$FOUT" --pred-dir "$FPRED" > "$LOG/${env}_sft$FOUT.log" 2>&1
 
-    echo "== $env: 5 D2"
-    out=outputs/d2/lowcopy_${env}_s0
+    echo "== $env: 5 D2 (seed $SEED, n = $B)"
+    out=outputs/d2/lowcopy_${env}_s${SEED}_b$B
     [ -f "$out/DONE" ] || { "$SFT_PY" scripts/train_d2.py --env "$env" --buffer "$buf" --rows "sft/rows/$env.json" \
         --heldout "$held" --queries "$states" --budgets "$B" --grad-checkpointing --no-checkpoint \
         --teacher-weight 1.0 --contrastive-weight 1.0 --contrastive-kind infonce \
         --extra-decoders obs_act obs_act_nolatent --max-short-tokens 512 --dec-max-tokens 512 \
-        --seed 0 --out "$out" > "$out.log" 2>&1 && touch "$out/DONE"; }
+        --seed "$SEED" --out "$out" > "$out.log" 2>&1 && touch "$out/DONE"; }
 done
 echo "== pilot GPU part done ($(date '+%F %T')); next: scripts/lowcopy_judge.sh"

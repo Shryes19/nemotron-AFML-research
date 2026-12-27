@@ -32,3 +32,7 @@ echo "bash $HOME/nemotron-lowcopy/scripts/lowcopy_judge.sh" >> ~/nemotron-shryes
 Outputs: `outputs/lowcopy/*.log`, `results/utility_lowcopy/{summary.csv,compare.json}`. Both scripts are resumable.
 
 WebShop (the copy-rate axis's middle point) joined the default `ENVS` on 27 Dec 2026, after its branched states were built on the box (docs/WEBSHOP.md). It uses the same long-answer settings as AppWorld and tau-bench. When an env wrapper changes, delete its `cache/true_next_<env>.jsonl` before rebuilding branched states: `wm.branch_states` reuses cached outcomes.
+
+## Full runs
+
+`scripts/lowcopy_full.sh` (one GPU-queue job, queued after the pilot's judge job on 27 Dec 2026) loops the pilot and judge scripts over budgets 32-1024 and seeds 0-2. D2 uses seeds 0-2. F uses seeds 42-44 (`outputs/sft/<env>_s<seed>`, `outputs/sft_candidates_s<seed>`; seed 42 keeps the paper's paths). Old D and G run one seed each, as in the paper. D2 writes to `outputs/d2/lowcopy_<env>_s<seed>_b<n>`. Scores go to `results/utility_lowcopy_full/b<n>_s<seed>/`, and the judge's true values are shared in `results/utility_lowcopy/`. It was queued before the pilot finished so the GPU doesn't sit idle. If the pilot shows a problem, fix it, delete the affected outputs, and the resumable steps redo them.
