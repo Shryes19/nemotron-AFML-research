@@ -28,6 +28,7 @@ BIG_MODEL=Qwen/Qwen2.5-7B-Instruct
 SETS="bytesized32 alfworld sciworld sciworld_seen"
 BUDGETS="256 32 64 128 512 1024"
 PORT=${PORT:-8011}; WORKERS=${WORKERS:-32}
+export PATH=$PATH:/usr/lib/wsl/lib          # nvidia-smi on the WSL box
 O=outputs/gf; C=$O/cand
 mkdir -p "$O" "$C"
 stamp() { echo "=== $(date '+%d %b %H:%M') $*"; }
