@@ -78,6 +78,14 @@ ENVS = {
         "branched": {"taubench": "data/eval/taubench_branched_states.jsonl"},
         "max_seq_len": 2048, "max_new_tokens": 512, "micro_batch": 1, "gen_batch": 8,
     },
+    # WebShop (docs/WEBSHOP.md): the copy-rate axis's middle point; pages are capped at 2,000 chars
+    "webshop": {
+        "buffer": "data/buffers/webshop_games.jsonl",
+        "rows": "sft/rows/webshop.json",
+        "tests": {"webshop_heldout": "data/eval/webshop_heldout_buffer.jsonl"},
+        "branched": {"webshop": "data/eval/webshop_branched_states.jsonl"},
+        "max_seq_len": 2048, "max_new_tokens": 512, "micro_batch": 1, "gen_batch": 8,
+    },
 }
 
 

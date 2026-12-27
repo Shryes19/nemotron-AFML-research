@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ENC_PY=${ENC_PY:-$HOME/nemotron-AFML-research/.venv-enc/bin/python}
 SFT_PY=${SFT_PY:-$HOME/nemotron-shryes/.venv-sft/bin/python}
-ENVS=${ENVS:-"taubench appworld"}
+ENVS=${ENVS:-"taubench appworld webshop"}
 B=${B:-256}
 LOG=outputs/lowcopy; mkdir -p "$LOG" outputs/jepa_candidates g_buffers g_prompts sft/rows
 export PYTHONUNBUFFERED=1

@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VLLM_PY=${VLLM_PY:-$HOME/nemotron-shryes/.venv-vllm/bin/python}
 PY=${PY:-$VLLM_PY}; PORT=${PORT:-8012}; WORKERS=${WORKERS:-32}; JUDGE=${JUDGE:-llm}
-ENVS=${ENVS:-"taubench appworld"}; B=${B:-256}
+ENVS=${ENVS:-"taubench appworld webshop"}; B=${B:-256}
 export LLM_BASE_URL=http://localhost:$PORT/v1 LLM_MODEL=Qwen/Qwen2.5-7B-Instruct-AWQ
 OUT=results/utility_lowcopy; LOG=outputs/lowcopy
 mkdir -p "$OUT/scored" "$LOG" g_candidates

@@ -29,7 +29,7 @@ from rag_arm import (CachedEncoder, HierarchicalRetriever, NVEmbedEncoder, promp
                      read_jsonl, relevant, transition)
 
 UNIT = {"alfworld": "task_id", "sciworld": "task_type", "sciworld_seen": "task_type", "bytesized32": "game",
-        "appworld": "game", "taubench": "game"}
+        "appworld": "game", "taubench": "game", "webshop": "game"}
 
 
 def build_set(set_name, rows_by_budget, states, encoder, out_dir):

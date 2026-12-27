@@ -1,4 +1,4 @@
-# Low-copy pilot: every arm on tau-bench and AppWorld (n = 256, seed 0)
+# Low-copy pilot: every arm on tau-bench, AppWorld and WebShop (n = 256, seed 0)
 
 **Why:** in our four games 75-85% of the next observation is already in the current observation + action, so text models (F, G) can copy it. tau-bench (43%) and AppWorld (36%) bring mostly new content each step: the setting where a JEPA world model should help. This pilot checks the pipeline end to end and gives a first number before the full runs (all budgets, 3 seeds). Environments: `docs/TAUBENCH.md`, `docs/APPWORLD.md`.
 
@@ -30,3 +30,5 @@ echo "bash $HOME/nemotron-lowcopy/scripts/lowcopy_judge.sh" >> ~/nemotron-shryes
 ```
 
 Outputs: `outputs/lowcopy/*.log`, `results/utility_lowcopy/{summary.csv,compare.json}`. Both scripts are resumable.
+
+WebShop (the copy-rate axis's middle point) joined the default `ENVS` on 27 Dec 2026, after its branched states were built on the box (docs/WEBSHOP.md). It uses the same long-answer settings as AppWorld and tau-bench. When an env wrapper changes, delete its `cache/true_next_<env>.jsonl` before rebuilding branched states: `wm.branch_states` reuses cached outcomes.
