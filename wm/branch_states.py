@@ -49,7 +49,7 @@ from wm.schema import read_jsonl
 
 def game_of(row: Dict) -> str:
     """Agreed RQ3 game unit: ALFWorld task_id, ScienceWorld task type."""
-    return row["task_id"] if row["env"] == "alfworld" else row["task_type"]
+    return row["task_id"] if row["env"] == "alfworld" else row["task_type"]  # appworld: scenario
 
 
 # Actions that never change the world or reveal anything new. They are not used as distractors,
@@ -61,6 +61,8 @@ NOOP_ACTIONS = {
     "sciworld": frozenset({"look around", "inventory", "task"}),
     "textworld": frozenset({"look", "inventory"}),
 }
+# Envs whose rows carry their own candidate actions instead of a live admissible list.
+STORED_CANDIDATES = {"appworld"}
 
 
 def candidate_pool(expert: Optional[str], admissible: List[str], noop=frozenset()) -> List[str]:
@@ -139,9 +141,34 @@ def step_true(env, env_name: str, row: Dict, action: str, cache: TrueNextCache, 
     return rec
 
 
+# Envs whose candidate lists hold many near-copies (AppWorld: the same API call written by several
+# agents). There, a distractor is kept only if its true outcome differs from every candidate kept
+# so far (the gold first), so the k outcomes are k different futures.
+DISTINCT_OUTCOMES = {"appworld"}
+
+
+def choose_distinct(env, env_name: str, row: Dict, expert: str, k: int, rng: random.Random,
+                    noop, cache: "TrueNextCache", replays: int, max_tries: int):
+    pool = candidate_pool(expert, row["admissible_actions"], noop)
+    chosen = [expert]
+    truths = [step_true(env, env_name, row, expert, cache, replays)]
+    tries = 0
+    while len(chosen) < k and pool and tries < max_tries:
+        a = sample_by_verb(pool, rng)
+        pool.remove(a)
+        tries += 1
+        t = step_true(env, env_name, row, a, cache, replays)
+        if all(t["feedback"] != u["feedback"] for u in truths):
+            chosen.append(a)
+            truths.append(t)
+    order = list(range(len(chosen)))
+    rng.shuffle(order)
+    return [chosen[i] for i in order], [truths[i] for i in order]
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
-    p.add_argument("--env", required=True, choices=["alfworld", "sciworld", "textworld"])
+    p.add_argument("--env", required=True, choices=["alfworld", "sciworld", "textworld", "appworld"])
     p.add_argument("--data", required=True, help="held-out transitions (.jsonl / .jsonl.gz)")
     p.add_argument("--out", required=True)
     p.add_argument("--k", type=int, default=5)
@@ -165,6 +192,8 @@ def main(argv=None):
                    help="I/N: process every N-th row starting at I, with its own cache file and "
                         "1/N of each type's remaining --max-per-type quota (run N processes in parallel)")
     p.add_argument("--replays", type=int, default=1, help="steps per candidate")
+    p.add_argument("--max-tries", type=int, default=20,
+                   help="AppWorld: most distractors stepped per state while looking for distinct outcomes")
     p.add_argument("--check-frac", type=float, default=None,
                    help="share of states whose candidates are stepped 3 times to check determinism "
                         "(default 0 for ALFWorld, 0.1 for ScienceWorld)")
@@ -255,14 +284,23 @@ def main(argv=None):
             if expert in noop:
                 skip(sid, "noop_gold")
                 continue
-            if len(candidate_pool(expert, env.admissible_actions(), noop)) < args.k - 1:
+            # AppWorld has no enumerable action list: its rows store their candidates
+            live = row["admissible_actions"] if args.env in STORED_CANDIDATES else env.admissible_actions()
+            if len(candidate_pool(expert, live, noop)) < args.k - 1:
                 skip(sid, "small_pool")
                 continue
             rng = random.Random("%d-%s" % (args.seed, row["transition_id"]))
-            actions = choose_candidates(expert, row["admissible_actions"], args.k, rng, noop)
             checked = rng.random() < check_frac
             replays = 3 if checked else args.replays
-            truths = [step_true(env, args.env, row, a, cache, replays) for a in actions]
+            if args.env in DISTINCT_OUTCOMES:
+                actions, truths = choose_distinct(env, args.env, row, expert, args.k, rng, noop,
+                                                  cache, replays, args.max_tries)
+                if len(actions) < args.k:
+                    skip(sid, "few_distinct_outcomes")
+                    continue
+            else:
+                actions = choose_candidates(expert, row["admissible_actions"], args.k, rng, noop)
+                truths = [step_true(env, args.env, row, a, cache, replays) for a in actions]
             gold = actions.index(expert) if expert in actions else None
             rec = {
                 "id": sid,

@@ -77,3 +77,10 @@ results/*_predictions.jsonl
 
 # SFT venv on the GPU box
 .venv-*/
+
+# AppWorld task data may only be shared publicly in encrypted form (docs/APPWORLD.md)
+data/raw/appworld*
+data/eval/appworld*
+data/buffers/appworld*
+cache/true_next_appworld*
+experiments/

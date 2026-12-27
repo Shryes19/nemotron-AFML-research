@@ -35,7 +35,7 @@ FIELDS = {
     "env_version": str,
     "llm_meta": (dict, type(None)),
 }
-ENVS = {"alfworld", "sciworld", "textworld"}
+ENVS = {"alfworld", "sciworld", "textworld", "appworld"}
 SPLITS = {"train", "heldout", "heldout_seen"}
 POLICIES = {"expert", "random", "llm", "llm_fallback"}
 
