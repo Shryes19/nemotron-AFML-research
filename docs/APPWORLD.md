@@ -13,7 +13,7 @@ appworld install && appworld download data            # data 0.1.0
 python ~/nemotron-lowcopy/scripts/appworld_fetch_outputs.py   # published runs v0.1.3, ~1.8 GB
 ```
 
-**Versions matter.** The build uses PyPI appworld 0.1.3.post1 with its data 0.1.0, plus the published runs v0.1.3 (fetched from AppWorld's S3; the PyPI command would fetch v0.1.0, a layout the importer can't read). Replaying those runs against data 0.1.0 reproduces their outputs apart from access tokens. GitHub main (data 0.2.0) changes the databases, and its branched states differ. `scripts/lowcopy_setup.sh` does all of this and checks the result's md5 against the cloud build.
+**Versions matter.** The build uses PyPI appworld 0.1.3.post1 with its data 0.1.0, plus the published runs v0.1.3 (fetched from AppWorld's S3; the PyPI command would fetch v0.1.0, a layout the importer can't read). Replaying those runs against data 0.1.0 reproduces their outputs apart from access tokens. GitHub main (data 0.2.0) changes the databases, and its branched states differ. `scripts/lowcopy_setup.sh` does all of this and checks the result's md5 against the cloud build. The branched-states md5 is the box build's (Python 3.12): Python 3.11 and 3.12 draw traceback caret lines (`^^^^`, `~~~~`) differently, and 339 of the 1,665 outcomes are failed calls with a traceback, so the file's md5 depends on the Python version while ids, actions and prefixes match. The rows' `env_version` string says data-0.2.0; the data is 0.1.0 (left unchanged so the md5s stay comparable).
 
 ## Data
 

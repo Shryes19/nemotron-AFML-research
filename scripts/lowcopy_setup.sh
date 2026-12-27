@@ -49,6 +49,6 @@ fi
 md5sum -c - <<'MD5' || echo "WARNING: AppWorld files differ from the cloud build; check before comparing arms"
 0342d7f51b8eb5cd3f74d0a875011927  data/buffers/appworld_games.jsonl
 5f8100c3a3f54700860142c31f3e2143  data/eval/appworld_heldout_buffer.jsonl
-db089bbc6b99c291b595e37a81768664  data/eval/appworld_branched_states.jsonl
+5a08de72909e137e332e1878686c5bbf  data/eval/appworld_branched_states.jsonl
 MD5
 echo "setup done"
