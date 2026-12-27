@@ -60,7 +60,7 @@ At n = 256, exact match of the top-1 predicted next state (`results/sft/README.m
 
 Table 2: fidelity at n = 256. F has the highest fidelity at every budget in every
 environment (+2 to +35 points over D). D's decoder can only return a state it has seen,
-which caps its exact match ("reach"); within that cap D reaches 87–97% of the ceiling, so
+which caps its exact match ("reach"); within that cap D reaches 84–92% of the ceiling, so
 the gap is not JEPA training: the frozen embedding and the nearest-state decoding are the
 limit (see "Where JEPA fails" in Section 6). G was not run on these held-out
 sets; its exact match on the branched states' candidates (5.5) sits between F and D.

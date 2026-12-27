@@ -62,7 +62,7 @@ both from `results/jepa_phase1/README.md`. F writes new text, so it has no reach
 - **Why F leads on fidelity, and why that is not the verdict on JEPA.** D answers with
   the nearest *training* state's text, so it can never be exactly right when the true next
   state is not in its buffer (at n = 32 it chooses from 32 sentences). Within that limit,
-  D's predictor is near-optimal: it gets 87–97% of its reach ceiling in every environment,
+  D's predictor is near-optimal: at n = 256 it gets 84–92% of its reach ceiling in every environment,
   with no collapse, so the gap to F is the decoder and the buffer, not JEPA training. JEPA's
   usual advantage (ignoring unpredictable detail, as in I-/V-JEPA and DINO-WM) has little to
   work with here: next states are short, mostly deterministic sentences, which next-token

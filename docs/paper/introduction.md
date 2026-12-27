@@ -45,7 +45,7 @@ option wins on an environment the predictor has not seen?
 Our findings are mostly negative for the specialist, and we report them as such. The general model
 and the fine-tuned model are statistically tied in 19 of 24 (environment, budget) cells; in the other
 5, F is better, and G never is. Both beat the JEPA specialist at every budget in every environment, and
-D never crosses over to either of them, even though D reaches 87–97% of its decoding ceiling. Our
+D never crosses over to either of them, even though at n = 256 D reaches 84–92% of its decoding ceiling. Our
 ablations (an InfoNCE loss, and a learned text decoder that is given even the *true* next-state
 vector) locate the limit in the frozen general-purpose embedding: it drops exact details such as
 object numbers and quantities. On cost, F is the cheaper of the two generalists in our setting: at
