@@ -77,3 +77,4 @@ results/*_predictions.jsonl
 
 # SFT venv on the GPU box
 .venv-*/
+.bnb/

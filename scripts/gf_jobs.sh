@@ -3,6 +3,7 @@
 # Run from a worktree of shryes/gf-seeds-size that has .venv-sft, data/ and sft/rows/ (see `check`).
 #
 #   bash scripts/gf_jobs.sh setup        CPU: link .venv-sft and sft/rows from $SRC (default ~/nemotron-shryes)
+#   bash scripts/gf_jobs.sh bnb          CPU: bitsandbytes into ./.bnb (shared .venv-sft untouched)
 #   bash scripts/gf_jobs.sh check        CPU: list what the jobs need and what is missing
 #   bash scripts/gf_jobs.sh smoke        GPU ~15 min: big F (7B, 4-bit) on 8 rows: memory + s/step
 #   bash scripts/gf_jobs.sh fseeds       GPU ~20 h: arm F seeds 43, 44 (3 games x 6 budgets)
@@ -18,6 +19,9 @@ cd "$(dirname "$0")/.."
 SFT_PY=${SFT_PY:-.venv-sft/bin/python}
 VLLM_PY=${VLLM_PY:-$HOME/nemotron-shryes/.venv-vllm/bin/python}
 G_PROMPTS=${G_PROMPTS:-$HOME/g_prompts}                  # prepare_g_prompts.py output (paper's G)
+[ -d "$G_PROMPTS" ] || G_PROMPTS=/home/saanvi/g_prompts   # where the paper's G run left them
+# bitsandbytes (big F only) lives in this worktree's .bnb, so the shared .venv-sft is never changed
+export PYTHONPATH=$PWD/.bnb${PYTHONPATH:+:$PYTHONPATH}
 F_PRED=${F_PRED:-$HOME/nemotron-AFML-research/outputs/sft_candidates}   # paper's F, for the judge check
 BIGF_BUDGETS=${BIGF_BUDGETS:-"256 1024"}
 BIG_MODEL=Qwen/Qwen2.5-7B-Instruct
@@ -62,6 +66,9 @@ setup)
         [ -e "sft/rows/$e.json" ] || { mkdir -p sft/rows; ln -s "$SRC/sft/rows/$e.json" "sft/rows/$e.json"; }
     done
     exec bash "$0" check ;;
+bnb)    # CPU: install bitsandbytes into ./.bnb only (no deps; torch comes from .venv-sft)
+    $SFT_PY -m pip install --no-deps --target .bnb 'bitsandbytes>=0.45'
+    $SFT_PY -c "import bitsandbytes as b; print('bitsandbytes', b.__version__)" ;;
 check)
     ok=1
     miss() { echo "MISSING: $*"; ok=0; }
@@ -69,13 +76,13 @@ check)
     [ -x "$VLLM_PY" ] || miss "$VLLM_PY"
     for e in bytesized32 alfworld sciworld; do [ -s "sft/rows/$e.json" ] || miss "sft/rows/$e.json"; done
     for s in $SETS; do [ -s "data/eval/${s}_branched_states.jsonl" ] || miss "data/eval/${s}_branched_states.jsonl"; done
-    n=$(ls "$G_PROMPTS"/*_b*.jsonl 2> /dev/null | wc -l)
+    n=$( (ls "$G_PROMPTS"/*_b*.jsonl 2> /dev/null || true) | wc -l)
     [ "$n" = 24 ] && echo "G prompts: $G_PROMPTS (24 files)" || {
         miss "G prompts in $G_PROMPTS (found $n of 24). Candidates on this box:"
         ls -d /home/*/g_prompts* 2> /dev/null || true; }
     [ -s "$F_PRED/bytesized32_b256.jsonl" ] || miss "$F_PRED/bytesized32_b256.jsonl"
     $SFT_PY -c "import bitsandbytes as b; print('bitsandbytes', b.__version__)" 2> /dev/null \
-        || miss "bitsandbytes in .venv-sft (big F only): $SFT_PY -m pip install 'bitsandbytes>=0.45'"
+        || miss "bitsandbytes (big F only): bash scripts/gf_jobs.sh bnb"
     df -h "$HOME" | tail -1
     [ $ok = 1 ] && echo "check OK" ;;
 smoke)
