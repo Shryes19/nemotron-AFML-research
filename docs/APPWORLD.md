@@ -7,12 +7,13 @@ AppWorld (Trivedi et al., ACL 2024) is 9 simulated apps (Venmo, Spotify, Gmail, 
 ## Setup (Python 3.11, CPU only)
 
 ```bash
-uv venv -p 3.11 ~/aw-venv && . ~/aw-venv/bin/activate && uv pip install appworld pytest pyyaml
+uv venv -p 3.11 ~/aw-venv && . ~/aw-venv/bin/activate && uv pip install "appworld==0.1.3.post1" pytest pyyaml
 mkdir ~/appworld && cd ~/appworld && export APPWORLD_ROOT=$PWD
-appworld install && appworld download data && appworld download experiment-outputs
+appworld install && appworld download data            # data 0.1.0
+python ~/nemotron-lowcopy/scripts/appworld_fetch_outputs.py   # published runs v0.1.3, ~1.8 GB
 ```
 
-`appworld download experiment-outputs` fetches the official agent runs (v0.1.3, about 1.8 GB unpacked) into `experiments/outputs`.
+**Versions matter.** The build uses PyPI appworld 0.1.3.post1 with its data 0.1.0, plus the published runs v0.1.3 (fetched from AppWorld's S3; the PyPI command would fetch v0.1.0, a layout the importer can't read). Replaying those runs against data 0.1.0 reproduces their outputs apart from access tokens. GitHub main (data 0.2.0) changes the databases, and its branched states differ. `scripts/lowcopy_setup.sh` does all of this and checks the result's md5 against the cloud build.
 
 ## Data
 

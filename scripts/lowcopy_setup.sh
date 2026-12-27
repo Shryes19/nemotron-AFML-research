@@ -15,13 +15,17 @@ if [ ! -x "$AW_VENV/bin/python" ]; then
     else python3.11 -m venv "$AW_VENV" || python3 -m venv "$AW_VENV"; fi
 fi
 PIP="$AW_VENV/bin/python -m pip"; command -v uv > /dev/null && PIP="uv pip --python $AW_VENV/bin/python"
-$PIP install -q appworld pyyaml
+# the exact versions of the cloud build: PyPI appworld 0.1.3.post1 with its data (0.1.0), plus the
+# published runs v0.1.3 (scripts/appworld_fetch_outputs.py). Not GitHub main: its data 0.2.0 changes
+# the databases, so replays no longer match the published runs.
+$PIP install -q "appworld==0.1.3.post1" pyyaml
 mkdir -p "$AW_ROOT"
 export APPWORLD_ROOT=$AW_ROOT
 ( cd "$AW_ROOT"
   [ -d "$HOME/.appworld" ] || "$AW_VENV/bin/appworld" install
   [ -d data/tasks ] || "$AW_VENV/bin/appworld" download data
-  [ -d experiments/outputs ] || "$AW_VENV/bin/appworld" download experiment-outputs )
+  grep -qx "0.1.0" data/version.txt || { echo "expected AppWorld data 0.1.0 in $AW_ROOT/data"; exit 1; } )
+"$AW_VENV/bin/python" scripts/appworld_fetch_outputs.py
 
 PY="$AW_VENV/bin/python"
 mkdir -p data/raw data/buffers data/eval outputs
