@@ -15,8 +15,8 @@ JDK=${WS_JDK:-$HOME/jdk11}
 [ -d "$WS/.git" ] || git clone https://github.com/princeton-nlp/WebShop "$WS"
 command -v uv > /dev/null || { echo "needs uv (https://astral.sh/uv)"; exit 1; }
 [ -x "$VENV/bin/python" ] || uv venv -q -p 3.8 "$VENV"
-PIP="uv pip --python $VENV/bin/python"
-$PIP install -q -r "$WS/requirements.txt" "torch==1.11.0" --extra-index-url https://download.pytorch.org/whl/cpu
+export VIRTUAL_ENV=$VENV UV_INDEX_STRATEGY=unsafe-best-match; PIP="uv pip"
+$PIP install -q -r "$WS/requirements.txt" "torch==1.11.0" "werkzeug<3" --extra-index-url https://download.pytorch.org/whl/cpu
 $PIP install -q faiss-cpu "https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.3.0/en_core_web_lg-3.3.0-py3-none-any.whl"
 
 if ! java -version 2>&1 | grep -q '"11\.'; then
@@ -30,10 +30,20 @@ fi
 java -version
 
 mkdir -p "$WS/data"
+# WebShop's Google Drive links (its setup.sh) answered 404 on 27 Dec 2026; if gdown fails, fetch the same
+# files from a Hugging Face mirror (four mirrors agree on these sha256) and check them
+HF=https://huggingface.co/datasets/HongbangYuan/webshop/resolve/main
+fetch() {  # name drive_id sha256 (or - : no hash published, size checked instead)
+    [ -s "$1" ] && return 0
+    "$VENV/bin/gdown" "https://drive.google.com/uc?id=$2" -O "$1" || rm -f "$1"
+    [ -s "$1" ] || { curl -fL --retry 5 -C - -o "$1.part" "$HF/$1" && mv "$1.part" "$1"; }
+    if [ "$3" != - ]; then echo "$3  $1" | sha256sum -c -
+    else [ "$(stat -c %s "$1")" = "$4" ] || { echo "$1: unexpected size"; exit 1; }; fi
+}
 ( cd "$WS/data"
-  [ -s items_shuffle.json ] || "$VENV/bin/gdown" "https://drive.google.com/uc?id=1A2whVgOO0euk5O13n2iYDM0bQRkkRduB"
-  [ -s items_ins_v2.json ] || "$VENV/bin/gdown" "https://drive.google.com/uc?id=1s2j6NgHljiZzQNL3veZaAiyW_qDEgBNi"
-  [ -s items_human_ins.json ] || "$VENV/bin/gdown" "https://drive.google.com/uc?id=14Kb5SPBk_jfdLZ_CDBNitW98QLDlKR5O" )
+  fetch items_shuffle.json 1A2whVgOO0euk5O13n2iYDM0bQRkkRduB 2ef591d65df3af89e972ab72468eb82cbf124d876552d9f3678667edd620a6c8
+  fetch items_ins_v2.json 1s2j6NgHljiZzQNL3veZaAiyW_qDEgBNi 1d36af476bdb8f82a5da62bd8acdabe54cd8de2fa84010d37da5c4890feb447e
+  fetch items_human_ins.json 14Kb5SPBk_jfdLZ_CDBNitW98QLDlKR5O - 5137548 )
 
 ( cd "$WS/search_engine"
   mkdir -p resources resources_100 resources_1k resources_100k indexes
