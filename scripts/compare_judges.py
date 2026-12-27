@@ -31,6 +31,7 @@ import glob
 import json
 import os
 import random
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -42,7 +43,8 @@ from wm.utility.score import (choose, judge_check, load_states, load_true_values
 
 PAIRS = [("G/top1", "F/top1"), ("G/top1", "D/top1"), ("F/top1", "D/top1"),
          ("G/top1", "D/topk"), ("F/top1", "D/topk"),
-         ("D2/top1", "F/top1"), ("D2/top1", "G/top1"), ("D2/top1", "D/top1")]
+         ("D2/top1", "F/top1"), ("D2/top1", "G/top1"), ("D2/top1", "D/top1"),
+         ("D3/top1", "F/top1"), ("D3/top1", "G/top1"), ("D3/top1", "D/top1"), ("D2/top1", "D3/top1")]
 SETS = ["alfworld", "sciworld", "sciworld_seen", "bytesized32"]
 
 
@@ -53,19 +55,33 @@ def regime_keys(row: dict) -> list[str]:
     return keys
 
 
-def load_scored(folder: str, budget: int) -> dict:
-    """{regime: {arm/mode: {state id: regret}}}"""
-    out: dict = defaultdict(lambda: defaultdict(dict))
-    for path in sorted(glob.glob(os.path.join(folder, "scored", f"*_b{budget}.jsonl"))):
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                r = json.loads(line)
-                arm = f"{r['arm']}/{r['mode']}"
-                for key in regime_keys(r):
-                    out[key][arm][r["id"]] = r["regret"]
-    return out
+SEED_RE = re.compile(r"__s(\d+)__b\d+\.jsonl$")
+
+
+def load_scored(folders: list[str], budget: int, rename: dict | None = None) -> dict:
+    """{regime: {arm/mode: {state id: regret}}}. Several folders may make up one judge (e.g. the
+    paper's arms, D3 and D2 were scored in different places). Files named SET__ARM__sSEED__bN
+    (scripts/judge_d2.sh) are training seeds of one arm: a state's regret is its mean over seeds,
+    as in scripts/compare_d2.py. rename maps arm/mode labels, e.g. new-nn/top1 -> D2/top1."""
+    rename = rename or {}
+    acc: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
+    for folder in folders:
+        for path in sorted(glob.glob(os.path.join(folder, "scored", f"*_b{budget}.jsonl"))):
+            seeded = SEED_RE.search(path) is not None
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    r = json.loads(line)
+                    arm = f"{r['arm']}/{r['mode']}"
+                    arm = rename.get(arm, arm)
+                    for key in regime_keys(r):
+                        cell = acc[key][arm][r["id"]]
+                        if not seeded:
+                            cell.clear()          # one file per arm: last one wins, as before
+                        cell.append(r["regret"])
+    return {k: {a: {i: sum(v) / len(v) for i, v in ids.items()} for a, ids in arms.items()}
+            for k, arms in acc.items()}
 
 
 def paired_diff(a: dict, b: dict, seed: int = 0, reps: int = 1000):
@@ -136,7 +152,10 @@ def true_value_agreement(states: dict, tv_ref: dict, tv_other: dict) -> dict:
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--judge", action="append", required=True, help="name=folder")
+    p.add_argument("--judge", action="append", required=True,
+                   help="name=folder[,folder...]; true values are read from the first folder")
+    p.add_argument("--rename", action="append", default=[],
+                   help="old=new arm/mode label, e.g. new-nn/top1=D2/top1 (repeatable)")
     p.add_argument("--reference", required=True)
     p.add_argument("--budget", type=int, default=256)
     p.add_argument("--states-dir", default="data/eval")
@@ -144,10 +163,12 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
 
-    judges = dict(j.split("=", 1) for j in args.judge)
+    folders = {name: f.split(",") for name, f in (j.split("=", 1) for j in args.judge)}
+    judges = {name: fs[0] for name, fs in folders.items()}
     if args.reference not in judges:
         p.error("--reference must be one of the --judge names")
-    scored = {name: load_scored(folder, args.budget) for name, folder in judges.items()}
+    rename = dict(r.split("=", 1) for r in args.rename)
+    scored = {name: load_scored(fs, args.budget, rename) for name, fs in folders.items()}
 
     regret_rows, diff_rows = [], []
     diffs: dict = {}
