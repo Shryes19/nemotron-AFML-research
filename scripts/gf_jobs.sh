@@ -23,7 +23,7 @@ G_PROMPTS=${G_PROMPTS:-$HOME/g_prompts}                  # prepare_g_prompts.py 
 # bitsandbytes (big F only) lives in this worktree's .bnb, so the shared .venv-sft is never changed
 export PYTHONPATH=$PWD/.bnb${PYTHONPATH:+:$PYTHONPATH}
 F_PRED=${F_PRED:-$HOME/nemotron-AFML-research/outputs/sft_candidates}   # paper's F, for the judge check
-BIGF_BUDGETS=${BIGF_BUDGETS:-"256 1024"}
+BIGF_BUDGETS=${BIGF_BUDGETS:-"256 1024 32 64 128 512"}   # 5.7 s/step in the smoke test, so all 6 fit
 BIG_MODEL=Qwen/Qwen2.5-7B-Instruct
 SETS="bytesized32 alfworld sciworld sciworld_seen"
 BUDGETS="256 32 64 128 512 1024"

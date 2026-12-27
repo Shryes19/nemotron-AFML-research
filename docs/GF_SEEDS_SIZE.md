@@ -9,7 +9,7 @@ F (1.5B) mixes method with model size. Jobs: `scripts/gf_jobs.sh`; read-out: `sc
 | F_s43, F_s44 | arm F unchanged, new seed (LoRA init + data order; rows fixed) | 43, 44 | all 6 |
 | G_s43, G_s44 | arm G unchanged, the same 5 retrieved examples in a shuffled order | 43, 44 | all 6 |
 | G1.5B (small G) | G's exact prompts, generator Qwen2.5-1.5B-Instruct (F's model) | 42 | all 6 |
-| F7B (big F) | arm F recipe on Qwen2.5-7B-Instruct, QLoRA (4-bit NF4) | 42 | 256, 1024 |
+| F7B (big F) | arm F recipe on Qwen2.5-7B-Instruct, QLoRA (4-bit NF4) | 42 | all 6 (256, 1024 first) |
 
 Why G's seed is the example order: G has no training and decodes greedily from fixed rows, so a new
 random seed alone would give identical text. Example order is the one thing that is arbitrary in G

@@ -15,7 +15,7 @@ Seeds (arms F and G, seeds 42 = the paper's run, 43, 44):
   - Writes per-state 3-seed means (arms F3 and G3) so other compare scripts can use them.
 Size (one seed each, as the plan says):
   - Small G = arm G's prompts with Qwen2.5-1.5B-Instruct (F's model). Big F = Qwen2.5-7B-Instruct
-    + QLoRA, budgets 256 and 1024 only. Method at equal size: F - G1.5B (1.5B) and F7B - G (7B).
+    + QLoRA, all 6 budgets (256 and 1024 first). Method at equal size: F - G1.5B (1.5B) and F7B - G (7B).
   - "Method, not size": both differences have the same sign and both CIs exclude 0.
     "Size confound": the two signs differ. Otherwise "unclear". Big-F rows use only its budgets.
 
@@ -106,7 +106,7 @@ def main():
     p.add_argument("--base", default="results/utility/scored")
     p.add_argument("--new", default="results/utility_gf/scored")
     p.add_argument("--out", default="results/utility_gf/gf.json")
-    p.add_argument("--big-f-budgets", type=int, nargs="+", default=[256, 1024])
+    p.add_argument("--big-f-budgets", type=int, nargs="+", default=BUDGETS)
     p.add_argument("--check-repeat", nargs=2, metavar=("OLD", "NEW"))
     args = p.parse_args()
     if args.check_repeat:
