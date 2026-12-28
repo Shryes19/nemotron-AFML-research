@@ -70,8 +70,11 @@ def main():
             for r in rows:
                 f.write(json.dumps(r) + "\n")
         msg = f"[Rows] {out}: {n} rows"
-        if args.check:
-            found, total = check_against_candidates(Path(args.check) / f"{args.set}_b{n}.jsonl", rows)
+        cand = Path(args.check) / f"{args.set}_b{n}.jsonl" if args.check else None
+        if cand is not None and not cand.exists():
+            msg += f" | not checked: no {cand} yet"
+        elif cand is not None:
+            found, total = check_against_candidates(cand, rows)
             msg += f" | JEPA nearest states found in these rows: {found}/{total}"
             if found < total:
                 sys.exit(msg + "\n[Error] rows do not match what JEPA used; do not run G on them")
