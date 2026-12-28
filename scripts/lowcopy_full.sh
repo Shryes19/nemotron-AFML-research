@@ -12,6 +12,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 BUDGETS=${BUDGETS:-"32 64 128 256 512 1024"}
 SEEDS=${SEEDS:-"0 1 2"}
+# the pilot first (n = 256, seed 0, trained and judged), so its read-out is ready early
+echo "== pilot: n = 256 seed 0 ($(date '+%F %T'))"
+B=256 SEED=0 bash scripts/lowcopy_pilot.sh
+B=256 SEED=0 bash scripts/lowcopy_judge.sh
 for seed in $SEEDS; do for b in $BUDGETS; do
     echo "== train n = $b seed $seed ($(date '+%F %T'))"
     B=$b SEED=$seed bash scripts/lowcopy_pilot.sh
