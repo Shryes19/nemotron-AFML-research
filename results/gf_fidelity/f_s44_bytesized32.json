@@ -1,0 +1,112 @@
+{
+  "env": "bytesized32",
+  "arm": "F_s44",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "sft_config": {
+    "model_name": "Qwen/Qwen2.5-1.5B-Instruct",
+    "lora_rank": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "lora_targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "epochs": 5,
+    "min_steps": 20,
+    "batch_size": 16,
+    "micro_batch": 4,
+    "lr": "2e-4",
+    "warmup_steps": 10,
+    "weight_decay": 0.0,
+    "max_grad_norm": 1.0,
+    "max_seq_len": 1024,
+    "max_new_tokens": 192,
+    "gen_batch": 32
+  },
+  "seed": 44,
+  "budgets": {
+    "32": {
+      "budget": 32,
+      "steps": 20,
+      "train_seconds": 32.3,
+      "final_loss": 0.0096,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.24067796610169492,
+          "f1": 0.5636504604571456,
+          "n": 295
+        }
+      }
+    },
+    "64": {
+      "budget": 64,
+      "steps": 20,
+      "train_seconds": 30.4,
+      "final_loss": 0.0446,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.2711864406779661,
+          "f1": 0.5504559639709982,
+          "n": 295
+        }
+      }
+    },
+    "128": {
+      "budget": 128,
+      "steps": 40,
+      "train_seconds": 62.4,
+      "final_loss": 0.0514,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.46440677966101696,
+          "f1": 0.7077418712550015,
+          "n": 295
+        }
+      }
+    },
+    "256": {
+      "budget": 256,
+      "steps": 80,
+      "train_seconds": 122.6,
+      "final_loss": 0.0384,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.47796610169491527,
+          "f1": 0.6935883226044923,
+          "n": 295
+        }
+      }
+    },
+    "512": {
+      "budget": 512,
+      "steps": 160,
+      "train_seconds": 244.8,
+      "final_loss": 0.0019,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.6135593220338983,
+          "f1": 0.794153832989328,
+          "n": 295
+        }
+      }
+    },
+    "1024": {
+      "budget": 1024,
+      "steps": 320,
+      "train_seconds": 493.8,
+      "final_loss": 0.0081,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.7932203389830509,
+          "f1": 0.9014216182345581,
+          "n": 295
+        }
+      }
+    }
+  }
+}

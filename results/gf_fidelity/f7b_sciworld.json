@@ -1,0 +1,143 @@
+{
+  "env": "sciworld",
+  "arm": "F7B",
+  "model": "Qwen/Qwen2.5-7B-Instruct",
+  "sft_config": {
+    "model_name": "Qwen/Qwen2.5-1.5B-Instruct",
+    "lora_rank": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "lora_targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "epochs": 5,
+    "min_steps": 20,
+    "batch_size": 16,
+    "micro_batch": 4,
+    "lr": "2e-4",
+    "warmup_steps": 10,
+    "weight_decay": 0.0,
+    "max_grad_norm": 1.0,
+    "max_seq_len": 1024,
+    "max_new_tokens": 192,
+    "gen_batch": 32,
+    "load_in_4bit": true
+  },
+  "seed": 42,
+  "budgets": {
+    "32": {
+      "budget": 32,
+      "steps": 20,
+      "train_seconds": 129.0,
+      "final_loss": 0.0016,
+      "fidelity": {
+        "sciworld_heldout": {
+          "exact": 0.6458333333333334,
+          "f1": 0.8460802232677971,
+          "n": 480
+        },
+        "sciworld_seen_heldout": {
+          "exact": 0.63875,
+          "f1": 0.8423157834265048,
+          "n": 1600
+        }
+      }
+    },
+    "64": {
+      "budget": 64,
+      "steps": 20,
+      "train_seconds": 136.0,
+      "final_loss": 0.007,
+      "fidelity": {
+        "sciworld_heldout": {
+          "exact": 0.65625,
+          "f1": 0.854304652902621,
+          "n": 480
+        },
+        "sciworld_seen_heldout": {
+          "exact": 0.665,
+          "f1": 0.8594144425783727,
+          "n": 1600
+        }
+      }
+    },
+    "128": {
+      "budget": 128,
+      "steps": 40,
+      "train_seconds": 258.4,
+      "final_loss": 0.006,
+      "fidelity": {
+        "sciworld_heldout": {
+          "exact": 0.7395833333333334,
+          "f1": 0.8949947151257595,
+          "n": 480
+        },
+        "sciworld_seen_heldout": {
+          "exact": 0.76375,
+          "f1": 0.8951389727644363,
+          "n": 1600
+        }
+      }
+    },
+    "256": {
+      "budget": 256,
+      "steps": 80,
+      "train_seconds": 520.4,
+      "final_loss": 0.0029,
+      "fidelity": {
+        "sciworld_heldout": {
+          "exact": 0.8083333333333333,
+          "f1": 0.9251979177854396,
+          "n": 480
+        },
+        "sciworld_seen_heldout": {
+          "exact": 0.815625,
+          "f1": 0.9258846626502062,
+          "n": 1600
+        }
+      }
+    },
+    "512": {
+      "budget": 512,
+      "steps": 160,
+      "train_seconds": 1070.6,
+      "final_loss": 0.0005,
+      "fidelity": {
+        "sciworld_heldout": {
+          "exact": 0.8645833333333334,
+          "f1": 0.9444879711529199,
+          "n": 480
+        },
+        "sciworld_seen_heldout": {
+          "exact": 0.845625,
+          "f1": 0.9385398791395244,
+          "n": 1600
+        }
+      }
+    },
+    "1024": {
+      "budget": 1024,
+      "steps": 320,
+      "train_seconds": 2126.8,
+      "final_loss": 0.0004,
+      "fidelity": {
+        "sciworld_heldout": {
+          "exact": 0.86875,
+          "f1": 0.9427837637749896,
+          "n": 480
+        },
+        "sciworld_seen_heldout": {
+          "exact": 0.85875,
+          "f1": 0.9414935726243665,
+          "n": 1600
+        }
+      }
+    }
+  }
+}
