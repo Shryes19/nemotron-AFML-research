@@ -20,14 +20,16 @@ JNAME=${1:?llama or gemma}
 MM0='{"image":0,"audio":0}'   # text-only: vLLM skips the image/audio encoders' memory
 case $JNAME in
     llama) ATTEMPTS=("${MODEL:-hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4}|8192|0.85|${EXTRA:-}") ;;
-    # Gemma 4 E4B is ~8B weights with its per-layer embeddings: fp8 on load at 0.85 left no room for
-    # the KV cache on 12 GB (27 Dec). Try the official weights text-only at 0.86 (Windows keeps ~1.25 GB of the 12, so 0.92 is refused), then a pre-quantised
-    # 4-bit copy. The prompt limit stays 8192 so no prompt is cut. MODEL= / EXTRA= force one setting.
-    gemma) if [ -n "${MODEL:-}" ]; then ATTEMPTS=("$MODEL|8192|${GPU_UTIL:-0.86}|${EXTRA:-}")
-           else ATTEMPTS=("google/gemma-4-E4B-it|8192|${GPU_UTIL:-0.86}|--quantization fp8 --limit-mm-per-prompt $MM0"
-                          "ciocan/gemma-4-E4B-it-W4A16|8192|${GPU_UTIL:-0.86}|--limit-mm-per-prompt $MM0"
-                          "88plug/Gemma4-E4B-it-W4A16|8192|${GPU_UTIL:-0.86}|--limit-mm-per-prompt $MM0"
-                          "google/gemma-4-E4B-it|8192|${GPU_UTIL:-0.86}|--quantization fp8"); fi ;;
+    # Gemma on 12 GB (27-28 Dec): at default batch sizes even the 4-bit copy left no room for the KV
+    # cache. The likely cause is vLLM's start-up memory test, which runs a full 8192-token batch through
+    # Gemma's 262k-word output layer (~8 GB of logits). Small batches (16 sequences, 2048 tokens per
+    # step; long prompts are still read in chunks) and no CUDA graphs bring that peak down. The prompt
+    # limit stays 8192 so no prompt is cut. MODEL= / EXTRA= / GPU_UTIL= force one setting.
+    gemma) SMALL="--max-num-seqs 16 --max-num-batched-tokens 2048 --enforce-eager"
+           if [ -n "${MODEL:-}" ]; then ATTEMPTS=("$MODEL|8192|${GPU_UTIL:-0.86}|${EXTRA:-}")
+           else ATTEMPTS=("google/gemma-4-E4B-it|8192|${GPU_UTIL:-0.86}|--quantization fp8 --limit-mm-per-prompt $MM0 $SMALL"
+                          "88plug/Gemma4-E4B-it-W4A16|8192|${GPU_UTIL:-0.86}|--limit-mm-per-prompt $MM0 $SMALL"
+                          "google/gemma-4-E4B-it|8192|${GPU_UTIL:-0.86}|--quantization fp8 --limit-mm-per-prompt $MM0 --max-num-seqs 8 --max-num-batched-tokens 1024 --enforce-eager"); fi ;;
     *) echo "unknown judge $JNAME (llama or gemma)"; exit 1 ;;
 esac
 VLLM_PY=${VLLM_PY:-$HOME/nemotron-shryes/.venv-vllm/bin/python}
