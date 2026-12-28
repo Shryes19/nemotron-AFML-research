@@ -1,0 +1,10 @@
+F pooled regret by seed [0.389, 0.374, 0.392]  SD 0.009
+G pooled regret by seed [0.426, 0.398, 0.406]  SD 0.015
+POOLED      F - G      -0.037 [-0.085, +0.012]  budgets [32, 64, 128, 256, 512, 1024]
+POOLED     F3 - G3     -0.025 [-0.065, +0.017]  budgets [32, 64, 128, 256, 512, 1024]
+POOLED      F - G1.5B  -0.088 [-0.129, -0.047]  budgets [32, 64, 128, 256, 512, 1024]
+POOLED    F7B - G      -0.084 [-0.132, -0.036]  budgets [256, 1024, 32, 64, 128, 512]
+POOLED  G1.5B - G      +0.051 [+0.011, +0.092]  budgets [32, 64, 128, 256, 512, 1024]
+POOLED    F7B - F      -0.047 [-0.083, -0.012]  budgets [256, 1024, 32, 64, 128, 512]
+VERDICT g_vs_f_seeds: still no clear difference
+VERDICT size: method, not size

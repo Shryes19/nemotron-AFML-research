@@ -1,0 +1,112 @@
+{
+  "env": "bytesized32",
+  "arm": "F_s43",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "sft_config": {
+    "model_name": "Qwen/Qwen2.5-1.5B-Instruct",
+    "lora_rank": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "lora_targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "epochs": 5,
+    "min_steps": 20,
+    "batch_size": 16,
+    "micro_batch": 4,
+    "lr": "2e-4",
+    "warmup_steps": 10,
+    "weight_decay": 0.0,
+    "max_grad_norm": 1.0,
+    "max_seq_len": 1024,
+    "max_new_tokens": 192,
+    "gen_batch": 32
+  },
+  "seed": 43,
+  "budgets": {
+    "32": {
+      "budget": 32,
+      "steps": 20,
+      "train_seconds": 33.8,
+      "final_loss": 0.0279,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.1864406779661017,
+          "f1": 0.5048072268501682,
+          "n": 295
+        }
+      }
+    },
+    "64": {
+      "budget": 64,
+      "steps": 20,
+      "train_seconds": 30.8,
+      "final_loss": 0.1055,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.24067796610169492,
+          "f1": 0.5321010845938111,
+          "n": 295
+        }
+      }
+    },
+    "128": {
+      "budget": 128,
+      "steps": 40,
+      "train_seconds": 62.7,
+      "final_loss": 0.0257,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.36271186440677966,
+          "f1": 0.6477377858428404,
+          "n": 295
+        }
+      }
+    },
+    "256": {
+      "budget": 256,
+      "steps": 80,
+      "train_seconds": 123.5,
+      "final_loss": 0.0315,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.5457627118644067,
+          "f1": 0.7505520951231915,
+          "n": 295
+        }
+      }
+    },
+    "512": {
+      "budget": 512,
+      "steps": 160,
+      "train_seconds": 242.7,
+      "final_loss": 0.0256,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.6745762711864407,
+          "f1": 0.8228774929817357,
+          "n": 295
+        }
+      }
+    },
+    "1024": {
+      "budget": 1024,
+      "steps": 320,
+      "train_seconds": 497.5,
+      "final_loss": 0.0599,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.7152542372881356,
+          "f1": 0.8715298852525937,
+          "n": 295
+        }
+      }
+    }
+  }
+}

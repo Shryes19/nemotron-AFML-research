@@ -1,0 +1,112 @@
+{
+  "env": "alfworld",
+  "arm": "F_s43",
+  "model": "Qwen/Qwen2.5-1.5B-Instruct",
+  "sft_config": {
+    "model_name": "Qwen/Qwen2.5-1.5B-Instruct",
+    "lora_rank": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "lora_targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "epochs": 5,
+    "min_steps": 20,
+    "batch_size": 16,
+    "micro_batch": 4,
+    "lr": "2e-4",
+    "warmup_steps": 10,
+    "weight_decay": 0.0,
+    "max_grad_norm": 1.0,
+    "max_seq_len": 1024,
+    "max_new_tokens": 192,
+    "gen_batch": 32
+  },
+  "seed": 43,
+  "budgets": {
+    "32": {
+      "budget": 32,
+      "steps": 20,
+      "train_seconds": 29.0,
+      "final_loss": 0.0405,
+      "fidelity": {
+        "alfworld_heldout": {
+          "exact": 0.3958333333333333,
+          "f1": 0.7825947609197218,
+          "n": 240
+        }
+      }
+    },
+    "64": {
+      "budget": 64,
+      "steps": 20,
+      "train_seconds": 32.2,
+      "final_loss": 0.2997,
+      "fidelity": {
+        "alfworld_heldout": {
+          "exact": 0.4083333333333333,
+          "f1": 0.8227013632612957,
+          "n": 240
+        }
+      }
+    },
+    "128": {
+      "budget": 128,
+      "steps": 40,
+      "train_seconds": 62.1,
+      "final_loss": 0.0798,
+      "fidelity": {
+        "alfworld_heldout": {
+          "exact": 0.3333333333333333,
+          "f1": 0.7858976026246675,
+          "n": 240
+        }
+      }
+    },
+    "256": {
+      "budget": 256,
+      "steps": 80,
+      "train_seconds": 124.8,
+      "final_loss": 0.0689,
+      "fidelity": {
+        "alfworld_heldout": {
+          "exact": 0.5666666666666667,
+          "f1": 0.9004530867370436,
+          "n": 240
+        }
+      }
+    },
+    "512": {
+      "budget": 512,
+      "steps": 160,
+      "train_seconds": 248.6,
+      "final_loss": 0.0114,
+      "fidelity": {
+        "alfworld_heldout": {
+          "exact": 0.5458333333333333,
+          "f1": 0.8978510060243773,
+          "n": 240
+        }
+      }
+    },
+    "1024": {
+      "budget": 1024,
+      "steps": 320,
+      "train_seconds": 498.7,
+      "final_loss": 0.0332,
+      "fidelity": {
+        "alfworld_heldout": {
+          "exact": 0.6,
+          "f1": 0.9047425239655402,
+          "n": 240
+        }
+      }
+    }
+  }
+}

@@ -102,6 +102,10 @@ def main():
     p.add_argument("--pilot-steps", type=int, default=480)
     p.add_argument("--pilot-val", type=int, default=200, help="held-out rows scored in the pilot")
     p.add_argument("--seed", type=int, default=None)
+    # size control (big F): Qwen2.5-7B-Instruct + QLoRA, labelled as its own arm
+    p.add_argument("--load-4bit", action="store_true", help="QLoRA: 4-bit NF4 base model (needs bitsandbytes)")
+    p.add_argument("--micro-batch", type=int, default=None, help="override sft.micro_batch (memory only)")
+    p.add_argument("--arm", default="F", help="arm name written into the candidate files (e.g. F7B)")
     args = p.parse_args()
 
     cfg_all = load_config(args.config)
@@ -110,7 +114,14 @@ def main():
         cfg["epochs"] = args.epochs
     if args.min_steps is not None:
         cfg["min_steps"] = args.min_steps
+    if args.load_4bit:
+        cfg["load_in_4bit"] = True
+    if args.micro_batch is not None:
+        cfg["micro_batch"] = args.micro_batch
     seed = args.seed if args.seed is not None else int(cfg_all.get("seed", 42))
+    if not args.pilot and args.pred_dir == "outputs/sft_candidates" and (seed != 42 or args.arm != "F"):
+        p.error("--pred-dir is the paper's arm F (seed 42) folder: give another --pred-dir for "
+                "a new seed or arm, so those files are never overwritten")
     model_name = args.model or cfg.get("model_name", "Qwen/Qwen2.5-1.5B-Instruct")
     max_len = int(cfg.get("max_seq_len", 1024))
     max_new = int(cfg.get("max_new_tokens", 192))
@@ -177,13 +188,13 @@ def main():
         ex = examples_for(rows["budgets"][b])
         model = load_lora_model(model_name, cfg, args.device, seed=seed)
         print(f"[SFT] LoRA trainable params: {n_trainable(model) / 1e6:.1f}M")
-        with track("sft_train", arm="F", env=args.env, game="*", n=b, steps=steps):
+        with track("sft_train", arm=args.arm, env=args.env, game="*", n=b, steps=steps):
             hist = train_lora(model, ex, steps, cfg, args.device, seed=seed)
         model.save_pretrained(str(bdir / "adapter"))
 
         res = {"budget": b, "steps": steps, "train_seconds": hist["seconds"],
                "final_loss": hist["loss"][-1], "fidelity": {}}
-        with track("sft_predict", arm="F", env=args.env, game="*", n=b):
+        with track("sft_predict", arm=args.arm, env=args.env, game="*", n=b):
             for name, rws in tests.items():
                 t0 = time.time()
                 preds = generate(model, tok, test_prompts[name], max_new, gen_bs, args.device)
@@ -200,7 +211,7 @@ def main():
                 out, k = [], 0
                 for s in states:
                     m = len(s["actions"])
-                    out.append({"id": s["id"], "arm": "F", "budget": b, "actions": s["actions"],
+                    out.append({"id": s["id"], "arm": args.arm, "budget": b, "actions": s["actions"],
                                 "pred_next": preds[k:k + m]})
                     k += m
                 path = Path(args.pred_dir) / f"{name}_b{b}.jsonl"
@@ -214,7 +225,7 @@ def main():
             torch.cuda.empty_cache()
 
     with open(out_dir / "results.json", "w") as f:
-        json.dump({"env": args.env, "model": model_name, "sft_config": cfg, "seed": seed,
+        json.dump({"env": args.env, "arm": args.arm, "model": model_name, "sft_config": cfg, "seed": seed,
                    "budgets": {str(k): {kk: vv for kk, vv in v.items() if kk != "history"}
                                for k, v in summary.items()}}, f, indent=2)
     names = sorted({n for v in summary.values() for n in v["fidelity"]})
@@ -268,7 +279,7 @@ def run_pilot(args, cfg, items, model_name, seed, examples_for, prompts_for, max
         model.eval()
         zero = score(0)
         zero["step"] = 0
-        with track("sft_train", arm="F", env=args.env, game="*", n=b, steps=args.pilot_steps,
+        with track("sft_train", arm=args.arm, env=args.env, game="*", n=b, steps=args.pilot_steps,
                    pilot=True):
             hist = train_lora(model, ex, args.pilot_steps, cfg, args.device, seed=seed,
                               eval_fn=score, eval_at=marks)

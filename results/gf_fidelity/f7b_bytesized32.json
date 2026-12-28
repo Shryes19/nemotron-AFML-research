@@ -1,0 +1,113 @@
+{
+  "env": "bytesized32",
+  "arm": "F7B",
+  "model": "Qwen/Qwen2.5-7B-Instruct",
+  "sft_config": {
+    "model_name": "Qwen/Qwen2.5-1.5B-Instruct",
+    "lora_rank": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "lora_targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "epochs": 5,
+    "min_steps": 20,
+    "batch_size": 16,
+    "micro_batch": 4,
+    "lr": "2e-4",
+    "warmup_steps": 10,
+    "weight_decay": 0.0,
+    "max_grad_norm": 1.0,
+    "max_seq_len": 1024,
+    "max_new_tokens": 192,
+    "gen_batch": 32,
+    "load_in_4bit": true
+  },
+  "seed": 42,
+  "budgets": {
+    "32": {
+      "budget": 32,
+      "steps": 20,
+      "train_seconds": 107.1,
+      "final_loss": 0.0264,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.30847457627118646,
+          "f1": 0.6547931543348624,
+          "n": 295
+        }
+      }
+    },
+    "64": {
+      "budget": 64,
+      "steps": 20,
+      "train_seconds": 104.7,
+      "final_loss": 0.082,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.3423728813559322,
+          "f1": 0.6151658722421562,
+          "n": 295
+        }
+      }
+    },
+    "128": {
+      "budget": 128,
+      "steps": 40,
+      "train_seconds": 215.2,
+      "final_loss": 0.0134,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.559322033898305,
+          "f1": 0.7933668430470578,
+          "n": 295
+        }
+      }
+    },
+    "256": {
+      "budget": 256,
+      "steps": 80,
+      "train_seconds": 422.9,
+      "final_loss": 0.0006,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.6813559322033899,
+          "f1": 0.8383821084233947,
+          "n": 295
+        }
+      }
+    },
+    "512": {
+      "budget": 512,
+      "steps": 160,
+      "train_seconds": 843.2,
+      "final_loss": 0.0166,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.7288135593220338,
+          "f1": 0.8466998104189704,
+          "n": 295
+        }
+      }
+    },
+    "1024": {
+      "budget": 1024,
+      "steps": 320,
+      "train_seconds": 1704.4,
+      "final_loss": 0.0024,
+      "fidelity": {
+        "random10_heldout": {
+          "exact": 0.8135593220338984,
+          "f1": 0.9236825725614909,
+          "n": 295
+        }
+      }
+    }
+  }
+}
