@@ -114,7 +114,9 @@ python -m wm.utility.labels --scored "results/utility/scored/*.jsonl" --budget 2
 10% of the held-out tasks, played to the end with one-step lookahead: at each real state, the same candidate rule applies, a chooser picks, and the real env executes.
 - **Choosers:** `expert`, `random` (references), `oracle` (true outcomes + judge).
 - **Reference results** (ALFWorld, 20 held-out tasks, 50-step cap): expert 11/20, random 1/20 (`results/utility/episodes_alfworld_{expert,random}.jsonl`). With a 30-step cap the expert managed only 4/20, too little room to separate world models, so the cap is Word2World's 50.
-- **Arms:** plug in on GPU day through `PredictionChooser(predict_fn, judge)`.
+- **TextWorld references** (all 90 held-out games, 50-step cap): expert 90/90, random 3/90 (`results/utility_textworld/episodes_textworld_{expert,random}.jsonl`). `random` picks among the 5 candidates, and one of them is always the expert's action.
+- **Arms:** `--chooser F --adapter <LoRA folder>` and `--chooser G --rows <G's training rows>` (`wm/utility/arm_players.py`). They use the same prompts and answer lengths as the branched-state predictions. Tested with fake models only, not yet on a GPU. Other arms plug in through `PredictionChooser(predict_fn, judge)`.
+- **Order:** run `oracle` first. If it is not clearly better than `random`, the test cannot separate the arms.
 - **Use:** per-task success rows are correlated with single-step regret.
 - **Chunking:** ALFWorld runs need `--limit` chunks (about 32 MB of disk per reset until the process exits).
 
