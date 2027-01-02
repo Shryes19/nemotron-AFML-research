@@ -23,7 +23,7 @@ SEED=${SEED:-0}                   # 0, 1, 2: D2 seed = SEED, F seed = 42 + SEED 
 FSEED=$((42 + SEED))
 if [ "$SEED" = 0 ]; then FOUT=""; FPRED=outputs/sft_candidates
 else FOUT=_s$FSEED; FPRED=outputs/sft_candidates_s$FSEED; fi
-LOG=outputs/lowcopy; mkdir -p "$LOG" outputs/jepa_candidates g_buffers g_prompts sft/rows
+LOG=outputs/lowcopy; mkdir -p "$LOG" outputs/jepa_candidates g_buffers g_prompts sft/rows outputs/d2
 export PYTHONUNBUFFERED=1
 
 for env in $ENVS; do
@@ -54,10 +54,12 @@ for env in $ENVS; do
 
     echo "== $env: 5 D2 (seed $SEED, n = $B)"
     out=outputs/d2/lowcopy_${env}_s${SEED}_b$B
+    mkdir -p "$out"
     [ -f "$out/DONE" ] || { "$SFT_PY" scripts/train_d2.py --env "$env" --buffer "$buf" --rows "sft/rows/$env.json" \
         --heldout "$held" --queries "$states" --budgets "$B" --grad-checkpointing --no-checkpoint \
         --teacher-weight 1.0 --contrastive-weight 1.0 --contrastive-kind infonce \
         --extra-decoders obs_act obs_act_nolatent --max-short-tokens 512 --dec-max-tokens 512 \
-        --seed "$SEED" --out "$out" > "$out.log" 2>&1 && touch "$out/DONE"; }
+        --seed "$SEED" --out "$out" > "$out.log" 2>&1 && touch "$out/DONE" \
+        || { echo "D2 FAILED for $env n = $B seed $SEED, see $out.log:"; tail -n 20 "$out.log" || true; }; }
 done
 echo "== pilot GPU part done ($(date '+%F %T')); next: scripts/lowcopy_judge.sh"

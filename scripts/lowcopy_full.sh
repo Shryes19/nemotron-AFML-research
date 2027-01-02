@@ -10,6 +10,8 @@
 # Scores: results/utility_lowcopy_full/b<n>_s<seed>/ (n = 256 seed 0 stays in results/utility_lowcopy).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+mkdir -p outputs/lowcopy
+exec > >(tee -a outputs/lowcopy/full.log) 2>&1     # the queue runner drops job output
 BUDGETS=${BUDGETS:-"32 64 128 256 512 1024"}
 SEEDS=${SEEDS:-"0 1 2"}
 # the pilot first (n = 256, seed 0, trained and judged), so its read-out is ready early
@@ -24,4 +26,6 @@ for seed in $SEEDS; do for b in $BUDGETS; do
     echo "== judge n = $b seed $seed ($(date '+%F %T'))"
     B=$b SEED=$seed bash scripts/lowcopy_judge.sh
 done; done
+${VLLM_PY:-$HOME/nemotron-shryes/.venv-vllm/bin/python} scripts/lowcopy_full_compare.py \
+    --out results/utility_lowcopy_full/compare_full.json
 echo "== low-copy full runs done ($(date '+%F %T'))"
