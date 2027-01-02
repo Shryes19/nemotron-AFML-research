@@ -64,3 +64,27 @@ Qwen: ALFWorld 0.854, ScienceWorld 0.739, ScienceWorld seen 0.739, ByteSized32 0
 Check that the script reproduces the paper: with `--judge copy=results/utility` as the second
 judge, every verdict is "holds" or "tie stays", and G − D at n = 256 is −0.37 / −0.15 / −0.24 /
 −0.82 (ALFWorld / ScienceWorld test / seen / ByteSized32 gold unseen).
+
+## Results (n = 256, run 27-31 Dec 2026; tables in `results/judges/`)
+
+Judges: Llama = `hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4`; Gemma = `88plug/Gemma4-E4B-it-W4A16`
+(the official fp8 load did not fit / failed on the 12 GB box). D2 = combo arm, nearest-neighbour read-out,
+mean of 3 seeds per state.
+
+| | holds | weakens | flips | tie stays | tie broken |
+|---|---|---|---|---|---|
+| Llama vs Qwen | 38 | 2 | 0 | 16 | 4 |
+| Gemma vs Qwen | 38 | 2 | 0 | 17 | 3 |
+
+* No conclusion flips under either judge. Every F − D, D3 − D, D2 − F, D2 − G and D2 − D3 difference holds.
+  G − D holds except ScienceWorld held-out under Llama (same sign, no longer significant); G/F − D topk on
+  ALFWorld weaken under Gemma.
+* G − F: a tie under Qwen in every regime. Each other judge finds G significantly worse than F in one
+  ScienceWorld split (Llama: held-out +0.18; Gemma: held-out seen +0.13), and Qwen never does. This fits a
+  small Qwen-family preference for G, limited to ScienceWorld; on ByteSized32 both judges lean toward G.
+* D3 − G: a tie under Qwen; D3 is significantly better under Llama (ScienceWorld held-out) and Gemma (seen).
+* D2 − old D: a tie under Qwen; D2 is significantly worse on ScienceWorld under both other judges.
+* Agreement with Qwen on the true values: same best action 60-65% (Llama), 54-58% (Gemma); per-state Spearman
+  0.66-0.77 / 0.58-0.66. Agreement with the game's reward: Llama 0.98 / 0.79 / 0.75 / 0.87, Gemma 0.67 / 0.78 /
+  0.71 / 0.83, Qwen 0.85 / 0.74 / 0.74 / 0.79 (ALFWorld, ScienceWorld, ScienceWorld seen, ByteSized32;
+  ALFWorld has only 24 pairs).
