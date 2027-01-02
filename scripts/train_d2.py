@@ -122,11 +122,21 @@ def load_teacher(args, items: list[dict], device: str) -> dict | None:
             from jepa.training.embed_cache import _fingerprint
             fp = _fingerprint("nvidia/NV-Embed-v2", items, "separate")
             path = f"outputs/cache/nvidia_NV-Embed-v2_{len(items)}_separate_{fp}.pt"
+        rows = len(items)
+        if not Path(path).exists() and args.teacher_cache == "auto" and args.heldout:
+            # old D run with --test-buffer encodes buffer + held-out buffer in one cache, buffer
+            # rows first (scripts/train_jepa.py): use that cache's first len(items) rows
+            from jepa.training.embed_cache import _fingerprint
+            both = items + d2data.load_buffer(args.heldout)
+            alt = (f"outputs/cache/nvidia_NV-Embed-v2_{len(both)}_separate_"
+                   f"{_fingerprint('nvidia/NV-Embed-v2', both, 'separate')}.pt")
+            if Path(alt).exists():
+                path = alt
         if not Path(path).exists():
             sys.exit(f"[Error] teacher cache {path} not found (build it with old D's embed_cache)")
         data = torch.load(path, map_location="cpu")
-        nxt = data["z_next"].float()
-        obs = data["z_ctx"][:, : nxt.size(1)].float()
+        nxt = data["z_next"][:rows].float()
+        obs = data["z_ctx"][:rows, : nxt.size(1)].float()
         if nxt.size(0) != len(items):
             sys.exit(f"[Error] teacher cache has {nxt.size(0)} rows, buffer has {len(items)}")
         print(f"[teacher] {path}: {tuple(nxt.shape)}")
